@@ -1,4 +1,4 @@
--- Integrationstest KPI-Zahlen (Migrationen 29 bis 31) gegen die echte Datenbank – eine Transaktion, am Ende per Exception zurückgerollt
+-- Integrationstest KPI-Zahlen (Migrationen 29 bis 31 und 36) gegen die echte Datenbank – eine Transaktion, am Ende per Exception zurückgerollt
 -- (es bleibt nichts zurück). Nur erfundene Namen und Adressen.
 -- Aufruf: bash tools/db-query.sh -f supabase/tests/kpi_test.sql
 -- Ergebnis steht in der Fehlermeldung „TESTERGEBNIS: …“ (oder „FEHLER: …“ bei einer verletzten Annahme).
@@ -11,7 +11,7 @@ declare
   v_heute date := crm.berlin_date(now());
   v_frueher date := crm.berlin_date(now() - interval '3 days');
   a0 int; g0 int; i0 int; v0 int; m0 int; f0 int; n int; n2 int;
-  r jsonb; v_id uuid; v_alt uuid; v_alt2 uuid; v_r uuid; v_h uuid; v_seit timestamptz; s text;
+  r jsonb; v_id uuid; v_alt uuid; v_alt2 uuid; v_r uuid; v_h uuid; v_t uuid; v_seit timestamptz; s text;
   out text := '';
 begin
   perform set_config('request.jwt.claims', json_build_object('sub', v_me, 'role', 'authenticated')::text, true);
@@ -90,6 +90,15 @@ begin
   if r ->> 'status' <> 'uebernommen' then raise exception 'FEHLER 5: %', r; end if;
   select coalesce(sum(angeschrieben), 0) - a0 into n2 from crm.v_kpi_tage where member_id = v_me and tag = v_heute and period = 'tag';
   if n2 <> 1 then raise exception 'FEHLER 5 wieder da: %', n2; end if;
+  -- Probekarte (Migration 36): angelegt, bis „Im Geschäft“ geschoben und gleich wieder entfernt → zählt nirgends
+  r := crm.board_karte_anlegen('Tessa', 'Testkarte', 'https://www.linkedin.com/in/tessa-testkarte-kpi-test');
+  v_t := (r ->> 'lead_id')::uuid;
+  update crm.leads set board_liste = 'im_geschaeft' where id = v_t;
+  update crm.leads set board_liste = null where id = v_t;
+  select count(*) into n from crm.board_laeufe where lead_id = v_t;
+  select format('%s/%s/%s/%s', coalesce(sum(angeschrieben), 0) - a0, coalesce(sum(gespraech), 0) - g0, coalesce(sum(im_geschaeft), 0) - i0, coalesce(sum(verloren), 0) - v0)
+    into s from crm.v_kpi_tage where member_id = v_me and tag = v_heute and period = 'tag';
+  if n <> 0 or s <> '1/0/0/0' then raise exception 'FEHLER 5 Probekarte: % Läufe, %', n, s; end if;
   out := out || '5 Versehen ok; ';
 
   -- 6. Aufräumen ändert keine Zahlen: älterer Lauf, „Verloren“, vom Board → Zahlen bleiben; „Rückgängig“ führt denselben Lauf
