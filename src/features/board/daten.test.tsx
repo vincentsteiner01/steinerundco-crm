@@ -1,5 +1,7 @@
 // Daten-Schicht des Boards (src/data/board.ts) gegen einen gemockten Supabase-Client: Abfrage, optimistisches Verschieben mit
 // Zurückrollen, „Rückgängig“ mit board_seit, Anlegen über das RPC, Lead-Blatt speichern, Schreibvorgänge kurz hintereinander.
+// 01.12.2026: dazu das Follow-up – Spalte in der Abfrage, setzen und leeren (optimistisch, bei Fehler zurück), beim Anlegen
+// mitgeben, und was ein Zug damit macht (nach „Verloren“ geleert, „Rückgängig“ gibt den alten Tag wieder mit).
 // Nur erfundene Namen.
 // Die Regeln der Datenbank selbst (Trigger, RPC) prüft supabase/tests/board_test.sql.
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -16,6 +18,7 @@ import {
   BOARD_KEY,
   sortiereKarten,
   useBoardKarten,
+  useFollowupSetzen,
   useKarteAnlegen,
   useKarteSpeichern,
   useKarteVerschieben,
@@ -46,6 +49,7 @@ function karte(
     owner_id: V,
     board_liste: liste,
     board_seit: seit,
+    board_followup_am: null,
     ...patch,
   }
 }
@@ -91,10 +95,35 @@ describe('useBoardKarten', () => {
     expect(spalten).toContain('board_liste')
     expect(spalten).toContain('board_seit')
     expect(spalten).not.toContain('stage')
+    // die ganze Spaltenliste – was hier fehlt, kann keine Karte zeigen
+    expect(spalten.split(', ')).toEqual([
+      'id',
+      'salutation',
+      'first_name',
+      'last_name',
+      'full_name',
+      'company_name',
+      'linkedin_url',
+      'owner_id',
+      'board_liste',
+      'board_seit',
+      'board_followup_am',
+    ])
     expect(k.not).toHaveBeenCalledWith('board_liste', 'is', null)
     expect(k.is).toHaveBeenCalledWith('deleted_at', null)
     expect(k.order!.mock.calls[0]).toEqual(['board_seit', { ascending: false }])
     expect(k.order!.mock.calls[1]).toEqual(['id', { ascending: true }])
+  })
+
+  it('die Karte trägt ihr Follow-up als Kalendertag, ohne Eintrag null', async () => {
+    antworten({
+      data: [karte('a', 'angeschrieben', T1, { board_followup_am: '2026-12-08' }), karte('b', 'gespraech', T0)],
+      error: null,
+    })
+    const { wrapper } = umgebung()
+    const { result } = renderHook(() => useBoardKarten(), { wrapper })
+    await waitFor(() => expect(result.current.data).toHaveLength(2))
+    expect(result.current.data!.map((k) => k.board_followup_am)).toEqual(['2026-12-08', null])
   })
 
   it('sortiereKarten: board_seit absteigend, bei Gleichstand nach id', () => {
@@ -138,6 +167,76 @@ describe('useKarteVerschieben', () => {
     expect(ketten[0]!.update).toHaveBeenCalledWith({ board_liste: 'angeschrieben', board_seit: T0 })
     // älter als x → unter x
     expect(board().map((b) => b.id)).toEqual(['x', 'a'])
+  })
+
+  // 01.12.2026: Der Server leert das Follow-up, wenn die Karte nach „Verloren“ geht – das Board zeigt es sofort so
+  it('ein Zug nach „Verloren“ leert das Follow-up sofort; in jede andere Liste nimmt die Karte es mit', async () => {
+    let antworte: (a: Antwort) => void = () => {}
+    const k = kette()
+    k['single'] = vi.fn(() => new Promise<Antwort>((res) => (antworte = res)))
+    vi.mocked(supabase.from).mockReturnValue(k as never)
+    const { wrapper, board } = umgebung([
+      karte('a', 'angeschrieben', T0, { board_followup_am: '2026-12-08' }),
+      karte('b', 'angeschrieben', T0, { board_followup_am: '2026-12-08' }),
+    ])
+    const { result } = renderHook(() => useKarteVerschieben(), { wrapper })
+    const stand = () => board().map((x) => `${x.id}:${x.board_liste}:${x.board_followup_am}`)
+
+    act(() => result.current.mutate({ id: 'a', liste: 'verloren' }))
+    await waitFor(() => expect(stand()).toContain('a:verloren:null'))
+    // geschrieben wird nur die Liste – das Leeren ist Sache des Servers
+    expect(k['update']).toHaveBeenLastCalledWith({ board_liste: 'verloren' })
+    await act(async () => antworte({ data: karte('a', 'verloren', T_ZUG), error: null }))
+
+    act(() => result.current.mutate({ id: 'b', liste: 'gespraech' }))
+    await waitFor(() => expect(stand()).toContain('b:gespraech:2026-12-08'))
+    expect(k['update']).toHaveBeenLastCalledWith({ board_liste: 'gespraech' })
+    await act(async () =>
+      antworte({ data: karte('b', 'gespraech', T_ZUG, { board_followup_am: '2026-12-08' }), error: null }),
+    )
+    await waitFor(() => expect(stand()).toEqual(['a:verloren:null', 'b:gespraech:2026-12-08']))
+  })
+
+  it('Rückgängig aus „Verloren“ gibt neben board_seit den alten Follow-up-Tag mit – er steht sofort wieder auf der Karte', async () => {
+    let antworte: (a: Antwort) => void = () => {}
+    const k = kette()
+    k['single'] = vi.fn(() => new Promise<Antwort>((res) => (antworte = res)))
+    vi.mocked(supabase.from).mockReturnValue(k as never)
+    const { wrapper, board } = umgebung([karte('a', 'verloren', T1)])
+    const { result } = renderHook(() => useKarteVerschieben(), { wrapper })
+    act(() => result.current.mutate({ id: 'a', liste: 'gespraech', seit: T0, followupAm: '2026-12-08' }))
+    await waitFor(() => expect(board()[0]).toMatchObject({ board_liste: 'gespraech', board_followup_am: '2026-12-08' }))
+    expect(k['update']).toHaveBeenCalledWith({
+      board_liste: 'gespraech',
+      board_seit: T0,
+      board_followup_am: '2026-12-08',
+    })
+    await act(async () =>
+      antworte({ data: karte('a', 'gespraech', T0, { board_followup_am: '2026-12-08' }), error: null }),
+    )
+    await waitFor(() => expect(board()[0]).toMatchObject({ board_seit: T0, board_followup_am: '2026-12-08' }))
+  })
+
+  it('Rückgängig nach „Karte entfernen“ legt die Karte mit ihrem Follow-up zurück; ohne altes Follow-up geht keines mit', async () => {
+    antworten(
+      { data: karte('a', 'angeschrieben', T0, { board_followup_am: '2026-12-08' }), error: null },
+      { data: karte('b', 'angeschrieben', T0), error: null },
+    )
+    const { wrapper, board } = umgebung([])
+    const { result } = renderHook(() => useKarteVerschieben(), { wrapper })
+    await act(async () => {
+      await result.current.mutateAsync({ id: 'a', liste: 'angeschrieben', seit: T0, followupAm: '2026-12-08' })
+    })
+    expect(ketten[0]!.update).toHaveBeenCalledWith({
+      board_liste: 'angeschrieben',
+      board_seit: T0,
+      board_followup_am: '2026-12-08',
+    })
+    expect(board()[0]).toMatchObject({ id: 'a', board_followup_am: '2026-12-08' })
+    await act(async () => {
+      await result.current.mutateAsync({ id: 'b', liste: 'angeschrieben', seit: T0, followupAm: null })
+    })
+    expect(ketten[1]!.update).toHaveBeenCalledWith({ board_liste: 'angeschrieben', board_seit: T0 })
   })
 
   it('Fehler: die Karte springt zurück, die Meldung der Datenbank erscheint', async () => {
@@ -205,6 +304,128 @@ describe('useKarteVerschieben', () => {
   })
 })
 
+// 01.12.2026 (Mike: „einfach die Möglichkeit geben, Follow-ups einzutragen“)
+describe('useFollowupSetzen', () => {
+  it('trägt den Tag sofort auf der Karte ein (noch vor der Antwort) und schreibt nur dieses eine Feld', async () => {
+    let antworte: (a: Antwort) => void = () => {}
+    const k = kette()
+    k['single'] = vi.fn(() => new Promise<Antwort>((res) => (antworte = res)))
+    vi.mocked(supabase.from).mockReturnValue(k as never)
+    const { wrapper, board } = umgebung([karte('x', 'gespraech', T1), karte('a', 'angeschrieben', T0)])
+    const { result } = renderHook(() => useFollowupSetzen(), { wrapper })
+
+    act(() => result.current.mutate({ id: 'a', am: '2026-12-04' }))
+    await waitFor(() => expect(board().find((b) => b.id === 'a')?.board_followup_am).toBe('2026-12-04'))
+    // Liste, Reihenfolge und die andere Karte bleiben, wie sie sind
+    expect(board().map((b) => `${b.id}:${b.board_liste}:${b.board_seit}`)).toEqual([
+      `x:gespraech:${T1}`,
+      `a:angeschrieben:${T0}`,
+    ])
+    expect(board().find((b) => b.id === 'x')?.board_followup_am).toBeNull()
+    expect(supabase.from).toHaveBeenCalledWith('leads')
+    expect(k['update']).toHaveBeenCalledWith({ board_followup_am: '2026-12-04' })
+    expect(k['eq']).toHaveBeenCalledWith('id', 'a')
+    expect(k['eq']).toHaveBeenCalledTimes(1) // keine updated_at-Sperre
+    expect(k['is']).toHaveBeenCalledWith('deleted_at', null)
+    await act(async () => antworte({ data: { id: 'a' }, error: null }))
+    expect(board().find((b) => b.id === 'a')?.board_followup_am).toBe('2026-12-04')
+  })
+
+  it('„Erledigt“: null leert das Follow-up – sofort, noch vor der Antwort', async () => {
+    let antworte: (a: Antwort) => void = () => {}
+    const k = kette()
+    k['single'] = vi.fn(() => new Promise<Antwort>((res) => (antworte = res)))
+    vi.mocked(supabase.from).mockReturnValue(k as never)
+    const { wrapper, board } = umgebung([karte('a', 'angeschrieben', T0, { board_followup_am: '2026-12-01' })])
+    const { result } = renderHook(() => useFollowupSetzen(), { wrapper })
+    act(() => result.current.mutate({ id: 'a', am: null }))
+    await waitFor(() => expect(board()[0]?.board_followup_am).toBeNull())
+    expect(k['update']).toHaveBeenCalledWith({ board_followup_am: null })
+    await act(async () => antworte({ data: { id: 'a' }, error: null }))
+    expect(board()[0]?.board_followup_am).toBeNull()
+  })
+
+  it('Fehler: der alte Tag steht wieder da, die Meldung der Datenbank erscheint', async () => {
+    antworten({ data: null, error: { code: 'P0001', message: 'Das geht gerade nicht' } })
+    const konsole = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const start = [karte('a', 'angeschrieben', T0, { board_followup_am: '2026-12-08' }), karte('b', 'verloren', T0)]
+    const { wrapper, board } = umgebung(start)
+    const { result } = renderHook(() => useFollowupSetzen(), { wrapper })
+    await act(async () => {
+      await result.current.mutateAsync({ id: 'a', am: '2026-12-15' }).catch(() => {})
+    })
+    expect(board()).toEqual(start)
+    expect(m.toastFehler).toHaveBeenCalledWith('Das geht gerade nicht', undefined)
+    konsole.mockRestore()
+  })
+
+  it('Fehler nach einem Zug derselben Karte: nur das Follow-up geht zurück, die neue Liste bleibt', async () => {
+    let scheitere: () => void = () => {}
+    const k = kette()
+    k['single'] = vi.fn(
+      () =>
+        new Promise<Antwort>((res) => {
+          scheitere = () => res({ data: null, error: { code: 'P0001', message: 'Das geht gerade nicht' } })
+        }),
+    )
+    vi.mocked(supabase.from).mockReturnValue(k as never)
+    const konsole = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { qc, wrapper, board } = umgebung([karte('a', 'angeschrieben', T0, { board_followup_am: '2026-12-08' })])
+    const { result } = renderHook(() => useFollowupSetzen(), { wrapper })
+    act(() => result.current.mutate({ id: 'a', am: '2026-12-15' }))
+    await waitFor(() => expect(board()[0]?.board_followup_am).toBe('2026-12-15'))
+    // inzwischen ist die Karte in eine andere Liste gewandert (ein Zug, der schon bestätigt ist)
+    qc.setQueryData<BoardKarte[]>(BOARD_KEY, (alt) =>
+      alt?.map((x) => ({ ...x, board_liste: 'gespraech', board_seit: T_ZUG })),
+    )
+    await act(async () => scheitere())
+    await waitFor(() => expect(m.toastFehler).toHaveBeenCalledTimes(1))
+    expect(board()[0]).toMatchObject({ board_liste: 'gespraech', board_seit: T_ZUG, board_followup_am: '2026-12-08' })
+    konsole.mockRestore()
+  })
+
+  it('offline: es wartet nicht, es scheitert sofort – alter Tag zurück, Offline-Meldung', async () => {
+    const k = kette()
+    k['single'] = vi.fn(async () => {
+      throw new TypeError('Failed to fetch')
+    })
+    vi.mocked(supabase.from).mockReturnValue(k as never)
+    const konsole = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const start = [karte('a', 'angeschrieben', T0)]
+    const { wrapper, board } = umgebung(start)
+    const { result } = renderHook(() => useFollowupSetzen(), { wrapper })
+    onlineManager.setOnline(false)
+    try {
+      await act(async () => {
+        await result.current.mutateAsync({ id: 'a', am: '2026-12-04' }).catch(() => {})
+      })
+      expect(k['update']).toHaveBeenCalledWith({ board_followup_am: '2026-12-04' })
+      expect(result.current.isPaused).toBe(false)
+      expect(board()).toEqual(start)
+      expect(m.toastFehler).toHaveBeenCalledWith('Offline – Änderungen werden nicht gespeichert.', undefined)
+    } finally {
+      onlineManager.setOnline(true)
+      konsole.mockRestore()
+    }
+  })
+
+  it('danach gelten Board und Lead-Blatt als veraltet (das Blatt zeigt das Follow-up auch) – die KPIs nicht', async () => {
+    antworten({ data: { id: 'a' }, error: null }, { data: [karte('a', 'angeschrieben', T0)], error: null })
+    const KPI = [...qk.kpis.all, 'tage', 'team', '2026-12-01', '2026-12-31']
+    const { qc, wrapper } = umgebung([karte('a', 'angeschrieben', T0)])
+    qc.setQueryData(qk.leads.detail('a'), { id: 'a' })
+    qc.setQueryData(KPI, [])
+    const { result } = renderHook(() => useFollowupSetzen(), { wrapper })
+    await act(async () => {
+      await result.current.mutateAsync({ id: 'a', am: '2026-12-04' })
+    })
+    expect(qc.getQueryState(BOARD_KEY)?.isInvalidated).toBe(true)
+    expect(qc.getQueryState(qk.leads.detail('a'))?.isInvalidated).toBe(true)
+    // ein Follow-up ist kein Zug: an den Zahlen ändert es nichts
+    expect(qc.getQueryState(KPI)?.isInvalidated).toBe(false)
+  })
+})
+
 describe('useKarteAnlegen', () => {
   it('ruft board_karte_anlegen mit bereinigten Werten und legt die neue Karte oben in „Angeschrieben“', async () => {
     const antwort = { status: 'neu', lead_id: 'neu-1', liste: 'angeschrieben', owner_id: V }
@@ -231,6 +452,21 @@ describe('useKarteAnlegen', () => {
     })
     expect(board().map((b) => b.id)).toEqual(['neu-1', 'alt'])
     expect(board()[0]).toMatchObject({ full_name: 'Petra Probelauf', board_liste: 'angeschrieben', owner_id: V })
+    // ohne Follow-up geht keines an die Datenbank (der Parameter fehlt ganz), die Karte hat keins
+    expect(JSON.parse(JSON.stringify(vi.mocked(supabase.rpc).mock.calls[0]![1]))).not.toHaveProperty('p_followup')
+    expect(board()[0]!.board_followup_am).toBeNull()
+  })
+
+  it('ein gewähltes Follow-up geht als p_followup mit und steht sofort auf der neuen Karte', async () => {
+    const antwort = { status: 'neu', lead_id: 'neu-1', liste: 'angeschrieben', owner_id: V }
+    vi.mocked(supabase.rpc).mockResolvedValue({ data: antwort, error: null } as never)
+    const { wrapper, board } = umgebung([])
+    const { result } = renderHook(() => useKarteAnlegen(), { wrapper })
+    await act(async () => {
+      await result.current.mutateAsync({ vorname: 'Petra', nachname: 'Probelauf', followupAm: '2026-12-04' })
+    })
+    expect(vi.mocked(supabase.rpc).mock.calls[0]![1]).toMatchObject({ p_vorname: 'Petra', p_followup: '2026-12-04' })
+    expect(board()[0]).toMatchObject({ id: 'neu-1', board_followup_am: '2026-12-04' })
   })
 
   it('schon_da ändert nichts am Board; leerer Link wird null', async () => {
@@ -265,6 +501,18 @@ describe('useKarteAnlegen', () => {
 })
 
 describe('useKarteSpeichern', () => {
+  it('ein Follow-up aus dem Lead-Blatt steht nach dem Speichern auf der Karte', async () => {
+    const zeile = { ...karte('a', 'angeschrieben', T0, { board_followup_am: '2026-12-15' }), notes: null }
+    antworten({ data: zeile, error: null })
+    const { wrapper, board } = umgebung([karte('a', 'angeschrieben', T0)])
+    const { result } = renderHook(() => useKarteSpeichern(), { wrapper })
+    await act(async () => {
+      await result.current.mutateAsync({ id: 'a', patch: { board_followup_am: '2026-12-15' } })
+    })
+    expect(ketten[0]!.update).toHaveBeenCalledWith({ board_followup_am: '2026-12-15' })
+    expect(board()[0]).toMatchObject({ id: 'a', board_followup_am: '2026-12-15' })
+  })
+
   it('schreibt nur den Patch mit Filter auf die id und legt eine neue Liste gleich aufs Board', async () => {
     const zeile = { ...karte('a', 'gespraech', T1, { last_name: 'Neu', full_name: 'Petra Neu' }), notes: 'Notiz' }
     antworten({ data: zeile, error: null })
@@ -384,6 +632,7 @@ describe('Schreibvorgänge kurz hintereinander', () => {
         zug: useKarteVerschieben(),
         speichern: useKarteSpeichern(),
         anlegen: useKarteAnlegen(),
+        followup: useFollowupSetzen(),
       }),
       { wrapper },
     )
@@ -488,5 +737,29 @@ describe('Schreibvorgänge kurz hintereinander', () => {
 
     expect([...lagen]).toEqual(['a:gespraech b:angeschrieben', 'a:gespraech b:verloren'])
     expect(neuGeladen()).toBe(1)
+  })
+
+  // 01.12.2026: Karte ziehen und gleich ihr Follow-up eintragen – das Neuladen nach dem Follow-up brächte die alte Liste zurück
+  it('Follow-up endet, während ein Zug läuft: neu geladen wird erst nach dem Zug, der neue Tag bleibt stehen', async () => {
+    const { db, lage, result, beobachte, ruhe, neuGeladen, qc } = await aufbau()
+    const tage = () => (qc.getQueryData<BoardKarte[]>(BOARD_KEY) ?? []).map((k) => `${k.id}:${k.board_followup_am}`)
+    act(() => void result.current.zug.mutateAsync({ id: 'a', liste: 'gespraech' }))
+    await waitFor(() => expect(lage()).toBe('a:gespraech b:angeschrieben'))
+    await waitFor(() => expect(db.unterwegs()).toBe(1))
+    const lagen = beobachte()
+
+    // der Zug von a ist noch unterwegs; das Follow-up von b wird gesetzt und sofort beantwortet
+    act(() => void result.current.followup.mutateAsync({ id: 'b', am: '2026-12-04' }))
+    await waitFor(() => expect(tage()).toContain('b:2026-12-04'))
+    await waitFor(() => expect(db.unterwegs()).toBe(2))
+    await act(async () => db.antworte('b'))
+    await ruhe(1)
+    expect(neuGeladen()).toBe(0)
+    await act(async () => db.antworte('a'))
+    await ruhe(0)
+
+    expect([...lagen]).toEqual(['a:gespraech b:angeschrieben'])
+    expect(neuGeladen()).toBe(1)
+    expect(tage()).toContain('b:2026-12-04')
   })
 })

@@ -1,11 +1,12 @@
 // Lead-Blatt (25.11.2026) mit gemockten Daten-Hooks: Felder, Speichern (nur Geändertes), alte Leads ohne Liste, „Karte entfernen“
 // mit Rückgängig, E-Mail-Bereich (Adresse, Erlaubnis, Widerspruch, Einzelmail), Rückfrage vor dem Verwerfen ungespeicherter
 // Änderungen (auch über die Zurück-Taste), ruhiger Kopf ohne Tastenhinweis. Nur erfundene Namen.
+// 01.12.2026: Feld „Follow-up“ (Datum, drei schnelle Flächen, „Kein Follow-up“) – nur für Karten auf dem Board.
 // Das Blatt hält Navigationen über `useBlocker` an – das braucht einen Data-Router (createMemoryRouter), kein MemoryRouter.
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BLATT_IM_VERLAUF } from '@/features/board/verlauf'
 import { MEMBER_M, MEMBER_V, vollerLead } from '@/test/fixtures/leads'
 import type { Lead } from '@/types/domain'
@@ -180,7 +181,7 @@ beforeEach(() => {
 })
 
 describe('Lead-Blatt', () => {
-  it('zeigt die Felder des Leads: Name, Anrede, Firma, Link, Zugehörigkeit, Liste, Notiz', () => {
+  it('zeigt die Felder des Leads: Name, Anrede, Firma, Link, Zugehörigkeit, Liste, Follow-up, Notiz', () => {
     const { blatt } = zeigen(lead({ company_name: 'Muster Solar GmbH', notes: 'Ruft Dienstag zurück' }))
     expect(screen.getByRole('dialog', { name: 'Petra Probelauf' })).toBeInTheDocument()
     expect(blatt.getByLabelText('Vorname')).toHaveValue('Petra')
@@ -202,6 +203,7 @@ describe('Lead-Blatt', () => {
         .map((b) => b.textContent),
     ).toEqual(['Angeschrieben', 'Gespräch vereinbart', 'Im Geschäft', 'Verloren'])
     expect(gewaehlt(blatt.getByRole('group', { name: 'Liste' }))).toEqual(['Angeschrieben'])
+    expect(blatt.getByLabelText('Follow-up')).toHaveValue('')
   })
 
   // 26.11.2026: der benutzte Leitfaden lässt sich im Blatt nachtragen und ändern
@@ -248,6 +250,211 @@ describe('Lead-Blatt', () => {
       fireEvent.change(wahl(blatt), { target: { value: '' } })
       fireEvent.click(blatt.getByRole('button', { name: 'Speichern' }))
       expect(m.speichern.mock.calls[0]![0]).toEqual({ id: l.id, patch: { board_leitfaden_id: null } })
+    })
+  })
+
+  // 01.12.2026 (Mike: „auf die Karte klicken … und da würde ich noch mal die Möglichkeit geben, Follow-ups zu bearbeiten“)
+  describe('Follow-up', () => {
+    // Dienstag, 1. Dezember 2026 – nur das Datum steht still
+    beforeEach(() => {
+      vi.useFakeTimers({ now: new Date('2026-12-01T10:00:00+01:00'), toFake: ['Date'] })
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+    type Blatt = ReturnType<typeof zeigen>['blatt']
+    const datum = (blatt: Blatt) => blatt.getByLabelText('Follow-up')
+    const flaechen = (blatt: Blatt) => blatt.getByRole('group', { name: 'Follow-up wählen' })
+    const waehle = (blatt: Blatt, name: string) =>
+      fireEvent.click(within(flaechen(blatt)).getByRole('button', { name }))
+    const speichern = (blatt: Blatt) => fireEvent.click(blatt.getByRole('button', { name: 'Speichern' }))
+
+    it('Datumsfeld ab heute, darunter drei schnelle Flächen und „Kein Follow-up“; ohne Eintrag ist „Kein Follow-up“ gewählt', () => {
+      const { blatt } = zeigen(lead())
+      expect(datum(blatt)).toHaveAttribute('type', 'date')
+      expect(datum(blatt)).toHaveAttribute('min', '2026-12-01')
+      expect(datum(blatt)).toHaveValue('')
+      expect(
+        within(flaechen(blatt))
+          .getAllByRole('button')
+          .map((b) => b.textContent),
+      ).toEqual(['In 3 Tagen', 'In 1 Woche', 'In 2 Wochen', 'Kein Follow-up'])
+      expect(gewaehlt(flaechen(blatt))).toEqual(['Kein Follow-up'])
+      // 2 × 2 wie die Listen darüber – vier Flächen passen am Telefon nicht in eine Zeile
+      expect(flaechen(blatt)).toHaveClass('grid-cols-2')
+      // steht zwischen „Liste“ und „Notiz“
+      const danach = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+      expect(danach(blatt.getByRole('group', { name: 'Liste' }), datum(blatt))).toBe(true)
+      expect(danach(flaechen(blatt), blatt.getByLabelText('Notiz'))).toBe(true)
+    })
+
+    it('zeigt den Tag der Karte; eine schnelle Fläche setzt Datum und Auswahl, gespeichert wird nur dieses Feld', () => {
+      const l = lead({ board_followup_am: '2026-12-20' })
+      const { blatt, onClose } = zeigen(l)
+      expect(datum(blatt)).toHaveValue('2026-12-20')
+      // ein eigenes Datum: keine der Flächen ist gewählt
+      expect(gewaehlt(flaechen(blatt))).toEqual([])
+      waehle(blatt, 'In 1 Woche')
+      expect(datum(blatt)).toHaveValue('2026-12-08')
+      expect(gewaehlt(flaechen(blatt))).toEqual(['In 1 Woche'])
+      speichern(blatt)
+      expect(m.speichern).toHaveBeenCalledTimes(1)
+      expect(m.speichern.mock.calls[0]![0]).toEqual({ id: l.id, patch: { board_followup_am: '2026-12-08' } })
+      expect(m.toast).toHaveBeenCalledWith('Gespeichert.')
+      expect(onClose).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([
+      ['In 3 Tagen', '2026-12-04'],
+      ['In 1 Woche', '2026-12-08'],
+      ['In 2 Wochen', '2026-12-15'],
+    ])('„%s“ ergibt den %s', (name, tag) => {
+      const l = lead()
+      const { blatt } = zeigen(l)
+      waehle(blatt, name)
+      speichern(blatt)
+      expect(m.speichern.mock.calls[0]![0]).toEqual({ id: l.id, patch: { board_followup_am: tag } })
+    })
+
+    it('fällt der Tag auf Wochenende oder Feiertag, gilt der nächste Werktag', () => {
+      // Mittwoch, 02.12.2026: + 3 Tage ist ein Samstag → Montag, 07.12.
+      vi.setSystemTime(new Date('2026-12-02T10:00:00+01:00'))
+      const l = lead()
+      const { blatt } = zeigen(l)
+      waehle(blatt, 'In 3 Tagen')
+      expect(datum(blatt)).toHaveValue('2026-12-07')
+      speichern(blatt)
+      expect(m.speichern.mock.calls[0]![0]).toEqual({ id: l.id, patch: { board_followup_am: '2026-12-07' } })
+    })
+
+    it('ein Datum von Hand wird als Kalendertag gespeichert', () => {
+      const l = lead()
+      const { blatt } = zeigen(l)
+      fireEvent.change(datum(blatt), { target: { value: '2027-01-12' } })
+      expect(gewaehlt(flaechen(blatt))).toEqual([])
+      speichern(blatt)
+      expect(m.speichern.mock.calls[0]![0]).toEqual({ id: l.id, patch: { board_followup_am: '2027-01-12' } })
+    })
+
+    it('„Kein Follow-up“ leert es', () => {
+      const l = lead({ board_followup_am: '2026-12-08' })
+      const { blatt } = zeigen(l)
+      expect(gewaehlt(flaechen(blatt))).toEqual(['In 1 Woche'])
+      waehle(blatt, 'Kein Follow-up')
+      expect(datum(blatt)).toHaveValue('')
+      expect(gewaehlt(flaechen(blatt))).toEqual(['Kein Follow-up'])
+      speichern(blatt)
+      expect(m.speichern.mock.calls[0]![0]).toEqual({ id: l.id, patch: { board_followup_am: null } })
+    })
+
+    it('geleertes Datumsfeld: „Kein Follow-up“ ist gewählt, gespeichert wird null', () => {
+      const l = lead({ board_followup_am: '2026-12-20' })
+      const { blatt } = zeigen(l)
+      fireEvent.change(datum(blatt), { target: { value: '' } })
+      expect(gewaehlt(flaechen(blatt))).toEqual(['Kein Follow-up'])
+      speichern(blatt)
+      expect(m.speichern.mock.calls[0]![0]).toEqual({ id: l.id, patch: { board_followup_am: null } })
+    })
+
+    it('wieder auf den alten Tag gestellt ist keine Änderung: Speichern schließt nur', () => {
+      const { blatt, onClose } = zeigen(lead({ board_followup_am: '2026-12-08' }))
+      waehle(blatt, 'In 2 Wochen')
+      waehle(blatt, 'In 1 Woche')
+      speichern(blatt)
+      expect(m.speichern).not.toHaveBeenCalled()
+      expect(onClose).toHaveBeenCalledTimes(1)
+    })
+
+    it('ein geändertes Follow-up ist eine ungespeicherte Änderung: „Abbrechen“ fragt nach', async () => {
+      const { blatt, onClose } = zeigen(lead())
+      waehle(blatt, 'In 3 Tagen')
+      fireEvent.click(blatt.getByRole('button', { name: 'Abbrechen' }))
+      expect(await frage()).toBeInTheDocument()
+      expect(onClose).not.toHaveBeenCalled()
+    })
+
+    it('zusammen mit anderen Feldern: ein Speichern, jedes geänderte Feld im Patch', () => {
+      const l = lead()
+      const { blatt } = zeigen(l)
+      fireEvent.change(blatt.getByLabelText('Notiz'), { target: { value: 'Ruft Dienstag zurück' } })
+      fireEvent.click(
+        within(blatt.getByRole('group', { name: 'Liste' })).getByRole('button', { name: 'Gespräch vereinbart' }),
+      )
+      waehle(blatt, 'In 2 Wochen')
+      speichern(blatt)
+      expect(m.speichern.mock.calls[0]![0]).toEqual({
+        id: l.id,
+        patch: { notes: 'Ruft Dienstag zurück', board_liste: 'gespraech', board_followup_am: '2026-12-15' },
+      })
+    })
+
+    it('Lead ohne Liste: kein Feld „Follow-up“; eine Liste wählen blendet es ein, beides wird zusammen gespeichert', () => {
+      const l = lead({ board_liste: null, board_seit: null })
+      const { blatt } = zeigen(l, '/email')
+      expect(blatt.queryByLabelText('Follow-up')).toBeNull()
+      expect(blatt.queryByRole('group', { name: 'Follow-up wählen' })).toBeNull()
+      fireEvent.click(
+        within(blatt.getByRole('group', { name: 'Liste' })).getByRole('button', { name: 'Angeschrieben' }),
+      )
+      waehle(blatt, 'In 3 Tagen')
+      speichern(blatt)
+      expect(m.speichern.mock.calls[0]![0]).toEqual({
+        id: l.id,
+        patch: { board_liste: 'angeschrieben', board_followup_am: '2026-12-04' },
+      })
+    })
+
+    // Der Server leert das Follow-up, wenn die Karte nach „Verloren“ geht – das Blatt bietet es dann gar nicht erst an
+    it('wandert die Karte nach „Verloren“, verschwindet das Feld und kein Follow-up geht mit; zurück gewählt ist es wieder da', () => {
+      const l = lead({ board_followup_am: '2026-12-08' })
+      const { blatt } = zeigen(l)
+      const liste = within(blatt.getByRole('group', { name: 'Liste' }))
+      waehle(blatt, 'In 2 Wochen')
+      fireEvent.click(liste.getByRole('button', { name: 'Verloren' }))
+      expect(blatt.queryByLabelText('Follow-up')).toBeNull()
+      fireEvent.click(liste.getByRole('button', { name: 'Angeschrieben' }))
+      expect(datum(blatt)).toHaveValue('2026-12-15')
+      fireEvent.click(liste.getByRole('button', { name: 'Verloren' }))
+      speichern(blatt)
+      expect(m.speichern.mock.calls[0]![0]).toEqual({ id: l.id, patch: { board_liste: 'verloren' } })
+    })
+
+    it('liegt die Karte schon in „Verloren“, lässt sich dort ein Follow-up eintragen (doch noch einmal anschreiben)', () => {
+      const l = lead({ board_liste: 'verloren' })
+      const { blatt } = zeigen(l)
+      waehle(blatt, 'In 1 Woche')
+      speichern(blatt)
+      expect(m.speichern.mock.calls[0]![0]).toEqual({ id: l.id, patch: { board_followup_am: '2026-12-08' } })
+    })
+
+    it('alter Lead mit Widerspruch, nicht auf dem Board: kein Feld „Follow-up“', () => {
+      const { blatt } = zeigen(lead({ do_not_contact: true, board_liste: null, board_seit: null }), '/email')
+      expect(blatt.queryByLabelText('Follow-up')).toBeNull()
+    })
+
+    it('ein überfälliges Follow-up bleibt im Feld stehen, auch wenn es vor heute liegt', () => {
+      const { blatt } = zeigen(lead({ board_followup_am: '2026-11-20' }))
+      expect(datum(blatt)).toHaveValue('2026-11-20')
+      speichern(blatt)
+      expect(m.speichern).not.toHaveBeenCalled()
+    })
+
+    it('„Karte entfernen“: Rückgängig legt die Karte mit board_seit und ihrem Follow-up zurück', async () => {
+      const l = lead({ board_liste: 'gespraech', board_followup_am: '2026-12-08' })
+      const { blatt } = zeigen(l)
+      fireEvent.click(blatt.getByRole('button', { name: 'Karte entfernen' }))
+      expect(m.verschieben).toHaveBeenCalledWith({ id: l.id, liste: null })
+      await waitFor(() => expect(m.toastUndo).toHaveBeenCalledTimes(1))
+      const [, zurueck] = m.toastUndo.mock.calls[0] as [string, () => Promise<void>]
+      await act(async () => {
+        await zurueck()
+      })
+      expect(m.verschieben).toHaveBeenLastCalledWith({
+        id: l.id,
+        liste: 'gespraech',
+        seit: SEIT,
+        followupAm: '2026-12-08',
+      })
     })
   })
 
@@ -419,7 +626,7 @@ describe('Lead-Blatt', () => {
   // Fund 37: iOS zoomt beim Antippen in Felder unter 16 px
   it('Felder und Notiz sind am Telefon 16 px groß', () => {
     const { blatt } = zeigen(lead())
-    for (const name of ['Vorname', 'Nachname', 'Firma', 'LinkedIn-Link', 'Notiz'])
+    for (const name of ['Vorname', 'Nachname', 'Firma', 'LinkedIn-Link', 'Follow-up', 'Notiz'])
       expect(blatt.getByLabelText(name)).toHaveClass('text-[15px]', 'max-md:text-[16px]')
   })
 

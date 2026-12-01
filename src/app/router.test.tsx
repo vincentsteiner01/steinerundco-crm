@@ -1,6 +1,6 @@
 // Routen nach dem Neustart (25.11.2026): Start und alte Adressen (Lesezeichen, installierte App, Chrome-Erweiterung) führen aufs
 // Board; `/leads/:id` öffnet das Lead-Blatt über `?lead=`; `/leitfaeden/:id` gibt es nicht mehr. 26.11.2026: `/kpis` ist wieder
-// eine echte Seite, `/ziele` ist neu (Reiter „Ziele“, OKR).
+// eine echte Seite, `/ziele` ist neu (Reiter „Ziele“, OKR). 01.12.2026: `/feedback` ist wieder eine echte Seite.
 import { render, screen, waitFor } from '@testing-library/react'
 import { createMemoryRouter, matchRoutes, Outlet, RouterProvider } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
@@ -13,6 +13,7 @@ vi.mock('@/features/board/BoardSeite', () => ({ Component: () => <h1>BOARD</h1> 
 vi.mock('@/features/leitfaeden/Leitfaeden', () => ({ Component: () => <h1>LEITFAEDEN</h1> }))
 vi.mock('@/features/kpis/KpisSeite', () => ({ Component: () => <h1>KPIS</h1> }))
 vi.mock('@/features/okr/OkrSeite', () => ({ Component: () => <h1>ZIELE</h1> }))
+vi.mock('@/features/feedback/FeedbackSeite', () => ({ Component: () => <h1>FEEDBACK</h1> }))
 
 import { PFADE, ROUTEN } from './router'
 
@@ -45,7 +46,6 @@ describe('Routen', () => {
       '/umsatz',
       '/import',
       '/import/schnell',
-      '/feedback',
     ])
       expect(await ziel(alt), alt).toBe('/leads')
   })
@@ -71,6 +71,18 @@ describe('Routen', () => {
     const { unmount } = render(<RouterProvider router={router} />)
     expect(await screen.findByRole('heading', { name: 'ZIELE' })).toBeInTheDocument()
     expect(router.state.location.pathname).toBe('/ziele')
+    unmount()
+  })
+
+  it('/feedback ist wieder eine echte Seite (Meldungen an Claude) – auch mit ?id= aus dem Toast „Ansehen“, keine Weiterleitung', async () => {
+    expect(PFADE.feedback).toBe('/feedback')
+    const route = matchRoutes(ROUTEN, PFADE.feedback)?.at(-1)?.route
+    expect(route?.path).toBe('feedback')
+    expect(route?.lazy).toBeTypeOf('function')
+    const router = createMemoryRouter(ROUTEN, { initialEntries: ['/feedback?id=f1'] })
+    const { unmount } = render(<RouterProvider router={router} />)
+    expect(await screen.findByRole('heading', { name: 'FEEDBACK' })).toBeInTheDocument()
+    expect(router.state.location.pathname + router.state.location.search).toBe('/feedback?id=f1')
     unmount()
   })
 

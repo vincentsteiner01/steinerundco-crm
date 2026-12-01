@@ -18,6 +18,8 @@ export const PFADE = {
   kpis: '/kpis',
   ziele: '/ziele',
   hilfe: (thema?: string) => (thema ? `/hilfe/${thema}` : '/hilfe'),
+  /** Meldungen an Claude mit Stand und Antwort (01.12.2026 zurück) – kein Menüpunkt, erreichbar aus dem Feedback-Dialog */
+  feedback: '/feedback',
   // 25.11.2026: fünf Bereiche. Ziele (die alten Zielwerte, nicht der Reiter „Ziele“), Sequenzen und Verbindungen sind entfallen –
   // die Seite leitet die alten Adressen aufs Profil
   einstellungen: (bereich: 'profil' | 'passcode' | 'sperrliste' | 'feiertage' | 'export' = 'profil') =>

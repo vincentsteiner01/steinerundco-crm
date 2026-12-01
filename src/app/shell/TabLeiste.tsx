@@ -1,8 +1,9 @@
 import { MoreHorizontal } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { Link, useLocation } from 'react-router'
-import { aktiverTab, MEHR_LEISTE, TAB_LEISTE } from '@/app/nav'
+import { aktiverTab, MEHR_LEISTE, NAV_FEEDBACK, TAB_LEISTE } from '@/app/nav'
 import { cn } from '@/components/ui/cn'
+import { feedbackOeffnen } from '@/features/feedback/ereignis'
 import { ALLGEMEIN } from '@/texte/de'
 
 const tabKlasse = (aktiv: boolean) =>
@@ -17,6 +18,7 @@ const tabKlasse = (aktiv: boolean) =>
  * < 768 px: Tab-Leiste unten 56 px + safe-area (§ 1.5 Nr. 22). Neustart 25.11.2026: Leads · Leitfäden · E-Mail · Mehr; „Mehr“
  * öffnet Team · Einstellungen · Hilfe. Der E-Mail-Tab ist auf allen /email-Seiten aktiv (`bereich`).
  * 26.11.2026: KPIs ist vierter Reiter – fünf Spalten. Ziele (OKR) steht als erster Punkt unter „Mehr“.
+ * 01.12.2026: letzter Punkt unter „Mehr“ ist „Feedback geben“ (Knopf mit Namen statt einer Ikone ohne Namen in der Topbar).
  * Bewusst ohne Radix-Dropdown: die Leiste liegt im initialen Bundle (E22, PhoneTopbar lädt Radix erst unter 768 px).
  */
 export function TabLeiste() {
@@ -106,6 +108,19 @@ export function TabLeiste() {
                 {e.label}
               </Link>
             ))}
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                // Erst das Menü schließen, dann öffnen: der Screenshot zeigt die Seite, nicht das Menü
+                setOffen(false)
+                feedbackOeffnen()
+              }}
+              className="text-ui text-ink-2 hover:bg-surface-hover flex h-11 items-center gap-3 rounded-sm px-3 text-left"
+            >
+              <NAV_FEEDBACK.icon size={18} strokeWidth={1.75} aria-hidden />
+              {NAV_FEEDBACK.label}
+            </button>
           </div>
         </>
       ) : null}

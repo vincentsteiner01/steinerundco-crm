@@ -19,16 +19,3 @@ export function istBoardListe(wert: unknown): wert is BoardListe {
 export function listenTitel(liste: string): string {
   return TITEL.get(liste) ?? liste
 }
-
-/** Knopf auf der Karte: grün schiebt die Karte eine Station weiter, rot nach „Verloren“. */
-export type KartenKnopf = { label: string; ziel: BoardListe; art: 'positiv' | 'negativ' }
-
-const KEIN_INTERESSE: KartenKnopf = { label: 'Kein Interesse', ziel: 'verloren', art: 'negativ' }
-
-/** Die Knöpfe je Liste (Auftrag der Inhaber). „Im Geschäft“ und „Verloren“ sind Endstationen ohne Knöpfe. */
-export const KARTEN_KNOEPFE: Readonly<Record<BoardListe, readonly KartenKnopf[]>> = {
-  angeschrieben: [{ label: 'Hat Interesse', ziel: 'gespraech', art: 'positiv' }, KEIN_INTERESSE],
-  gespraech: [{ label: 'Im Geschäft', ziel: 'im_geschaeft', art: 'positiv' }, KEIN_INTERESSE],
-  im_geschaeft: [],
-  verloren: [],
-}

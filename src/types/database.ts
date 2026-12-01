@@ -1181,6 +1181,7 @@ export type Database = {
       }
       leads: {
         Row: {
+          board_followup_am: string | null
           board_leitfaden_id: string | null
           board_liste: string | null
           board_seit: string | null
@@ -1258,6 +1259,7 @@ export type Database = {
           website: string | null
         }
         Insert: {
+          board_followup_am?: string | null
           board_leitfaden_id?: string | null
           board_liste?: string | null
           board_seit?: string | null
@@ -1335,6 +1337,7 @@ export type Database = {
           website?: string | null
         }
         Update: {
+          board_followup_am?: string | null
           board_leitfaden_id?: string | null
           board_liste?: string | null
           board_seit?: string | null
@@ -3749,6 +3752,7 @@ export type Database = {
       board_karte_anlegen: {
         Args: {
           p_anrede?: Database['crm']['Enums']['salutation']
+          p_followup?: string | null
           p_leitfaden?: string | null
           p_linkedin_url?: string | null
           p_nachname: string | null

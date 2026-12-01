@@ -1,6 +1,6 @@
 // Navigation des einfachen CRM (Neustart 25.11.2026): eine Quelle, drei Darstellungen (Sidebar, Icon-Rail, Tab-Leiste) und die
 // Aktiv-Logik – jede E-Mail-Seite markiert in Rail und Tab-Leiste denselben einen Punkt. 26.11.2026: KPIs ist zurück, Ziele
-// (OKR) ist neu – nach KPIs, am Telefon unter „Mehr“.
+// (OKR) ist neu – nach KPIs, am Telefon unter „Mehr“. 01.12.2026: „Feedback geben“ ist zurück – ein Knopf nach „Hilfe“, keine Seite.
 import { describe, expect, it } from 'vitest'
 import {
   aktiverEintrag,
@@ -11,6 +11,7 @@ import {
   MEHR_LEISTE,
   NAV,
   NAV_BAUM,
+  NAV_FEEDBACK,
   NAV_SEITEN,
   TAB_LEISTE,
 } from './nav'
@@ -78,6 +79,23 @@ describe('drei Darstellungen', () => {
     expect([...TAB_LEISTE, ...MEHR_LEISTE].map((t) => t.pfad)).toEqual(
       NAV.filter((n) => n !== 'trenner').map((n) => n.pfad),
     )
+  })
+})
+
+describe('„Feedback geben“', () => {
+  it('ist ein Knopf mit Namen und Ikone, kein Menüpunkt: keine der drei Listen führt eine Adresse dafür', () => {
+    expect(NAV_FEEDBACK.label).toBe('Feedback geben')
+    expect(NAV_FEEDBACK.icon).toBeTruthy()
+    expect(NAV_FEEDBACK).not.toHaveProperty('pfad')
+    const namen = [...NAV_SEITEN, ...NAV.filter((n) => n !== 'trenner'), ...TAB_LEISTE, ...MEHR_LEISTE].map(
+      (e) => e.label,
+    )
+    expect(namen.filter((n) => /feedback/i.test(n))).toEqual([])
+    // die Seite /feedback markiert deshalb keinen Punkt – auch nicht „Mehr“
+    expect(aktiverEintrag('/feedback')).toBeNull()
+    expect(aktiverRailPfad('/feedback')).toBeNull()
+    expect(aktiverTab('/feedback')).toBeNull()
+    expect(aktiverTab('/feedback', MEHR_LEISTE)).toBeNull()
   })
 })
 

@@ -1,4 +1,4 @@
--- Integrationstest Board (Migrationen 28 und 33) gegen die echte Datenbank – eine Transaktion, am Ende per Exception zurückgerollt
+-- Integrationstest Board (Migrationen 28 und 33 bis 35) gegen die echte Datenbank – eine Transaktion, am Ende per Exception zurückgerollt
 -- (es bleibt nichts zurück). Nur erfundene Namen und Adressen.
 -- Aufruf: bash tools/db-query.sh -f supabase/tests/board_test.sql
 -- Ergebnis steht in der Fehlermeldung „TESTERGEBNIS: …“ (oder „FEHLER: …“ bei einer verletzten Annahme).
@@ -156,6 +156,36 @@ begin
   if (select board_leitfaden_id from crm.leads where id = l.id) is not null then raise exception 'FEHLER: Leitfaden nicht geleert'; end if;
   execute 'reset role';
   out := out || '8 Leitfaden ok; ';
+
+  -- 9. Follow-up (Migration 34): beim Anlegen mitgegeben; auf der Karte änderbar; „Verloren“ und „vom Board“ leeren es;
+  --    „Rückgängig“ gibt den alten Tag wieder mit
+  perform set_config('request.jwt.claims', json_build_object('sub', v_me, 'role', 'authenticated')::text, true);
+  execute 'set local role authenticated';
+  r := crm.board_karte_anlegen('Frieda', 'Folgetag', 'https://www.linkedin.com/in/frieda-folgetag-board-test', p_followup => date '2031-05-06');
+  v_id := (r ->> 'lead_id')::uuid;
+  if (select board_followup_am from crm.leads where id = v_id) is distinct from date '2031-05-06' then raise exception 'FEHLER: Follow-up nicht gespeichert'; end if;
+  update crm.leads set board_followup_am = date '2031-05-13' where id = v_id;
+  update crm.leads set board_liste = 'gespraech' where id = v_id returning * into l;
+  if l.board_followup_am is distinct from date '2031-05-13' then raise exception 'FEHLER: Follow-up beim Verschieben verloren'; end if;
+  update crm.leads set board_liste = 'verloren' where id = v_id returning * into l;
+  if l.board_followup_am is not null then raise exception 'FEHLER: Follow-up bleibt in „Verloren“ stehen'; end if;
+  -- Rückgängig aus „Verloren“: der alte Tag kommt mit zurück
+  update crm.leads set board_liste = 'gespraech', board_followup_am = date '2031-05-13' where id = v_id returning * into l;
+  if l.board_followup_am is distinct from date '2031-05-13' then raise exception 'FEHLER: Rückgängig bringt das Follow-up nicht zurück'; end if;
+  -- in „Verloren“ lässt sich trotzdem eines eintragen (doch noch einmal anschreiben)
+  update crm.leads set board_liste = 'verloren' where id = v_id;
+  update crm.leads set board_followup_am = date '2031-06-01' where id = v_id returning * into l;
+  if l.board_followup_am is distinct from date '2031-06-01' then raise exception 'FEHLER: Follow-up in „Verloren“ nicht eintragbar'; end if;
+  update crm.leads set board_liste = null where id = v_id returning * into l;
+  if l.board_followup_am is not null then raise exception 'FEHLER: Follow-up bleibt nach „vom Board“ stehen'; end if;
+  -- Rückgängig nach „Karte entfernen“ aus „Verloren“: das dort eingetragene Follow-up kommt mit zurück (Migration 35)
+  update crm.leads set board_liste = 'verloren', board_followup_am = date '2031-06-01' where id = v_id returning * into l;
+  if l.board_followup_am is distinct from date '2031-06-01' then raise exception 'FEHLER: Rückgängig nach Entfernen aus „Verloren“ verliert das Follow-up'; end if;
+  update crm.leads set board_liste = null where id = v_id;
+  r := crm.board_karte_anlegen('Frieda', 'Folgetag', 'linkedin.com/in/frieda-folgetag-board-test');
+  if r ->> 'status' <> 'uebernommen' or (select board_followup_am from crm.leads where id = v_id) is not null then raise exception 'FEHLER: erneut angelegt mit altem Follow-up'; end if;
+  execute 'reset role';
+  out := out || '9 Follow-up ok; ';
 
   raise exception 'TESTERGEBNIS: %', out;
 end

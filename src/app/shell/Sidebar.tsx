@@ -1,17 +1,27 @@
 import { ChevronRight } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
-import { aktiverEintrag, gruppeVon, istGruppe, NAV_BAUM, type NavEintrag, type NavGruppe } from '@/app/nav'
+import {
+  aktiverEintrag,
+  gruppeVon,
+  istGruppe,
+  NAV_BAUM,
+  NAV_FEEDBACK,
+  type NavEintrag,
+  type NavGruppe,
+} from '@/app/nav'
 import { PFADE } from '@/app/pfade'
 import { Avatar } from '@/components/ui/Avatar'
 import { Marke } from '@/components/ui/Marke'
 import { cn } from '@/components/ui/cn'
 import { useAuth } from '@/features/auth/authStore'
+import { feedbackOeffnen } from '@/features/feedback/ereignis'
 import { ALLGEMEIN } from '@/texte/de'
 
 /**
- * Sidebar ≥ 1024 px (232 px, Haarlinie rechts). Neustart 25.11.2026: nur Marke, die sechs Navigationspunkte und unten die
+ * Sidebar ≥ 1024 px (232 px, Haarlinie rechts). Neustart 25.11.2026: nur Marke, die Navigationspunkte und unten die
  * angemeldete Person mit „Abmelden“ – keine Suche, keine Zähler, keine Tastenhinweise.
+ * 01.12.2026: nach „Hilfe“ steht wieder „Feedback geben“ – ein Knopf im Stil der Einträge, er öffnet den Feedback-Dialog.
  */
 export function Sidebar() {
   const navigate = useNavigate()
@@ -50,6 +60,11 @@ export function Sidebar() {
             <Eintrag key={k.pfad} e={k} aktiv={aktiv === k} />
           ),
         )}
+        {/* Kein Link: der Dialog (mit Screenshot dieser Seite) wird nachgeladen und hört auf das Fenster-Ereignis */}
+        <button type="button" onClick={feedbackOeffnen} className={cn(ZEILE, 'text-ink-2')}>
+          <NAV_FEEDBACK.icon size={18} strokeWidth={1.75} aria-hidden className="text-ink-3" />
+          <span className="min-w-0 truncate">{NAV_FEEDBACK.label}</span>
+        </button>
       </nav>
 
       <div className="border-line mt-auto flex items-center gap-2.5 border-t px-2 pt-3">

@@ -1,6 +1,7 @@
 // Das Lead-Blatt (25.11.2026): Sheet von rechts, auf dem Telefon von unten. Die Hülle öffnet es über `?lead=<id>` auf jeder
 // Seite – auch für Leads von vor dem Neustart, die auf keiner Liste liegen (dann ist bei „Liste“ nichts gewählt; eine Liste
 // wählen und speichern legt die Karte aufs Board). Der E-Mail-Bereich hält Erlaubnis, Widerspruch und Einzelmail erreichbar.
+// 01.12.2026: Feld „Follow-up“ (Datum, drei schnelle Flächen, „Kein Follow-up“) – nur für Karten, die auf dem Board liegen.
 // Ungespeicherte Änderungen gehen nie ohne Rückfrage verloren: Esc, Klick daneben, „Schließen“, „Abbrechen“, die Zurück-Taste
 // des Browsers (Android-Geste) und die zwei Wege aus dem Blatt hinaus, „Karte entfernen“ und „E-Mail schreiben“, fragen dann
 // „Änderungen verwerfen?“.
@@ -23,8 +24,11 @@ import { useTemplates } from '@/data/templates'
 import { verfassenUrl } from '@/features/email/links'
 import { ErlaubnisBadge, ErlaubnisErfassen } from '@/features/email/public'
 import { anzeigeName } from '@/lib/mitglied'
+import { useHeute } from '@/lib/useHeute'
+import { istTag } from '@/lib/zeit'
 import type { LeadMitBezug, Member, Salutation } from '@/types/domain'
-import { blattPatch, blattWerte, pruefeBlatt, type BlattWerte } from './blatt'
+import { blattPatch, blattWerte, followupMoeglich, pruefeBlatt, type BlattWerte } from './blatt'
+import { FOLLOWUP_SCHNELL, followupAusWahl, schnellwahlVon, type FollowupWahl } from './followup'
 import { Wahl } from './Wahl'
 import { useKartenAktionen } from './kartenAktionen'
 import { kartenKnoten, nameAufKarte } from './kartenKnoten'
@@ -39,6 +43,10 @@ const ANREDEN: { key: Exclude<Salutation, 'neutral'>; label: string }[] = [
   { key: 'frau', label: 'Frau' },
 ]
 const LISTEN = BOARD_LISTEN.map((l) => ({ key: l.key, label: l.titel }))
+const FOLLOWUPS: { key: FollowupWahl; label: string }[] = [
+  ...FOLLOWUP_SCHNELL.map((s) => ({ key: s.key, label: s.label })),
+  { key: 'keins', label: 'Kein Follow-up' },
+]
 /** Fehlercodes von PostgREST/Postgres für „diese Zeile gibt es nicht“ bzw. „das ist keine ID“. */
 const GIBT_ES_NICHT = new Set(['PGRST116', '22P02'])
 
@@ -180,6 +188,7 @@ function Formular({ lead, onGeaendert, mitRueckfrage, onClose }: FormularProps) 
   const { data: vorlagen } = useTemplates()
   const leitfaeden = waehlbareLeitfaeden(vorlagen, basis.board_leitfaden_id)
   const [versucht, setVersucht] = useState(false)
+  const heute = useHeute()
   const setze = <K extends keyof BlattWerte>(feld: K, wert: BlattWerte[K]) => setW((alt) => ({ ...alt, [feld]: wert }))
   const fehler = versucht ? pruefeBlatt(basis, w) : {}
   const members = sortiereMitglieder(alleMitglieder).filter((m): m is Member & { id: string } => !!m.id)
@@ -203,7 +212,10 @@ function Formular({ lead, onGeaendert, mitRueckfrage, onClose }: FormularProps) 
     if (speichern.isPending || Object.keys(pruefeBlatt(basis, w)).length > 0) return
     const patch = blattPatch(basis, w)
     // auch wenn erst eine Liste gewählt und dann im offenen Blatt der Widerspruch erfasst wurde
-    if (listeGesperrt) delete patch.board_liste
+    if (listeGesperrt) {
+      delete patch.board_liste
+      delete patch.board_followup_am
+    }
     if (Object.keys(patch).length === 0) return onClose()
     speichern.mutate(
       { id: lead.id, patch },
@@ -218,7 +230,12 @@ function Formular({ lead, onGeaendert, mitRueckfrage, onClose }: FormularProps) 
 
   const entfernen = () =>
     mitRueckfrage(() => {
-      entferne({ id: lead.id, board_liste: aktuelleListe, board_seit: lead.board_seit })
+      entferne({
+        id: lead.id,
+        board_liste: aktuelleListe,
+        board_seit: lead.board_seit,
+        board_followup_am: lead.board_followup_am,
+      })
       onClose()
     })
 
@@ -331,6 +348,30 @@ function Formular({ lead, onGeaendert, mitRueckfrage, onClose }: FormularProps) 
             />
           </fieldset>
         </Feld>
+        {/* Nur für Karten auf dem Board – und nicht, während die Karte nach „Verloren“ wandert (dort leert der Server es) */}
+        {followupMoeglich(basis, w) && !listeGesperrt ? (
+          <Feld label="Follow-up" htmlFor={`${id}-followup`}>
+            <Input
+              id={`${id}-followup`}
+              groesse="L"
+              type="date"
+              min={heute}
+              value={w.board_followup_am ?? ''}
+              onChange={(e) => {
+                // ein halb getipptes Datum meldet der Browser als leer
+                const tag = e.target.value
+                if (tag === '' || istTag(tag)) setze('board_followup_am', tag || null)
+              }}
+            />
+            <Wahl
+              raster
+              ariaLabel="Follow-up wählen"
+              optionen={FOLLOWUPS}
+              wert={w.board_followup_am === null ? 'keins' : schnellwahlVon(w.board_followup_am, heute)}
+              onChange={(k) => setze('board_followup_am', followupAusWahl(k, heute))}
+            />
+          </Feld>
+        ) : null}
         <Feld label="Notiz" htmlFor={`${id}-notiz`}>
           <Textarea
             id={`${id}-notiz`}

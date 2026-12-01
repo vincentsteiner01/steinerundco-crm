@@ -17,6 +17,8 @@ export type BlattWerte = {
   board_liste: BoardListe | null
   /** Der benutzte Leitfaden; `null` = nicht angegeben. */
   board_leitfaden_id: string | null
+  /** Tag des Follow-ups (`YYYY-MM-DD`); `null` = keins. */
+  board_followup_am: string | null
   notes: string
 }
 
@@ -30,6 +32,7 @@ type BlattLead = Pick<
   | 'owner_id'
   | 'board_liste'
   | 'board_leitfaden_id'
+  | 'board_followup_am'
   | 'notes'
 >
 
@@ -43,6 +46,7 @@ export function blattWerte(lead: BlattLead): BlattWerte {
     owner_id: lead.owner_id,
     board_liste: istBoardListe(lead.board_liste) ? lead.board_liste : null,
     board_leitfaden_id: lead.board_leitfaden_id ?? null,
+    board_followup_am: lead.board_followup_am ?? null,
     notes: lead.notes ?? '',
   }
 }
@@ -65,6 +69,15 @@ export function pruefeBlatt(basis: BlattWerte, w: BlattWerte): BlattFehler {
   return fehler
 }
 
+/**
+ * Kann die Karte nach dem Speichern ein Follow-up tragen? Nicht ohne Liste – und nicht, wenn sie mit diesem Speichern nach
+ * „Verloren“ wandert: der Server leert es dabei (Migration 34). Das Blatt blendet das Feld dann aus.
+ */
+export function followupMoeglich(basis: BlattWerte, w: BlattWerte): boolean {
+  if (w.board_liste === null) return false
+  return w.board_liste !== 'verloren' || basis.board_liste === 'verloren'
+}
+
 /** Nur die geänderten Felder. Leere Texte werden `null`. Ein Listenwechsel setzt `board_seit` auf dem Server neu. */
 export function blattPatch(basis: BlattWerte, w: BlattWerte): KartePatch {
   const p: KartePatch = {}
@@ -79,6 +92,9 @@ export function blattPatch(basis: BlattWerte, w: BlattWerte): KartePatch {
   if (w.owner_id !== basis.owner_id) p.owner_id = w.owner_id
   if (w.board_liste !== basis.board_liste) p.board_liste = w.board_liste
   if (w.board_leitfaden_id !== basis.board_leitfaden_id) p.board_leitfaden_id = w.board_leitfaden_id
+  if (followupMoeglich(basis, w) && w.board_followup_am !== basis.board_followup_am) {
+    p.board_followup_am = w.board_followup_am
+  }
   if (text(w.notes) !== text(basis.notes)) p.notes = text(w.notes)
   return p
 }

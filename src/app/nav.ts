@@ -6,11 +6,14 @@
 // steht dort als erster Punkt unter „Mehr“.
 // Leads trägt die Board-Ikone (Spalten), nicht „zwei Personen“ – die sah neben Team (UsersRound) fast gleich aus, und in der
 // Icon-Rail steht kein Name daneben.
+// 01.12.2026: „Feedback geben“ ist zurück (Vincent: „Das Bug Report Tool muss wieder rein.“) – kein Menüpunkt mit Adresse,
+// sondern ein Knopf nach „Hilfe“ (NAV_FEEDBACK): Sidebar, Icon-Rail und am Telefon unter „Mehr“.
 import {
   BookOpen,
   ChartColumn,
   LifeBuoy,
   Mail,
+  MessageSquareWarning,
   Settings,
   SquareKanban,
   Target,
@@ -119,6 +122,12 @@ export const MEHR_LEISTE: TabEintrag[] = [
   { pfad: '/einstellungen', label: 'Einstellungen', icon: Settings, bereich: '/einstellungen' },
   { pfad: '/hilfe', label: 'Hilfe', icon: LifeBuoy, bereich: '/hilfe' },
 ]
+
+/**
+ * „Feedback geben“ – in allen drei Darstellungen der letzte Punkt nach „Hilfe“. Keine Seite: der Knopf öffnet den
+ * Feedback-Dialog mit Screenshot (features/feedback/ereignis.ts) und ist deshalb nie „aktiv“.
+ */
+export const NAV_FEEDBACK: { label: string; icon: LucideIcon } = { label: 'Feedback geben', icon: MessageSquareWarning }
 
 /** Der aktive Punkt einer Leiste (Tabs oder „Mehr“) – über `bereich`, nicht über den Zielpfad. */
 export function aktiverTab(pathname: string, leiste: readonly TabEintrag[] = TAB_LEISTE): TabEintrag | null {

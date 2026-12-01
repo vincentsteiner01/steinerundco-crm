@@ -3,6 +3,8 @@
 // Software mögen: kurze Sätze, konkrete Schritte, keine Fachwörter, keine Tasten. Die neuen Themen passen auf eine Bildschirmseite
 // (der Test hält sie kurz); „E-Mail“ und „E-Mail-Kampagnen“ sind aus dem alten Handbuch übernommen, nur die Verweise stimmen wieder.
 // 26.11.2026: achtes Thema „KPIs“ – der Reiter ist zurück (verkleinert). Neuntes Thema „Ziele“ – der Reiter für OKR ist neu.
+// 01.12.2026: Die Knöpfe „Hat Interesse“/„Kein Interesse“ sind von den Karten verschwunden (Karten werden gezogen oder im
+// Lead-Blatt verschoben); neu ist das Follow-up an der Karte mit „Heute fällig“ und „Erledigt“.
 // Nichts versprechen, was nicht gebaut ist. Auszeichnung: **betont** · [Link](/pfad) · {{geplant}} (markup.ts, Inline.tsx).
 // Jeder Link wird gegen die Routentabelle geprüft (links.test.ts).
 import type { PersonId } from '@/features/auth/personen'
@@ -48,7 +50,7 @@ export const THEMEN: readonly Thema[] = [
         art: 'schritte',
         punkte: [
           'Klick auf [Leads](/leads) und dann oben rechts auf den blauen Knopf „Lead hinzufügen“. Namen und LinkedIn-Link eintragen, auf „Hinzufügen“ klicken. Die Karte liegt jetzt in „Angeschrieben“.',
-          'Hat die Person geantwortet? Klick auf der Karte auf den grünen Knopf „Hat Interesse“ oder auf den roten Knopf „Kein Interesse“. Die Karte wandert in die passende Liste.',
+          'Hat die Person geantwortet? Zieh die Karte in die passende Liste, zum Beispiel in „Gespräch vereinbart“ oder in „Verloren“.',
           'Klick auf [Leitfäden](/leitfaeden) und dann auf „Leitfaden schreiben“. Dort legst du den Text ab, den du immer wieder brauchst.',
         ],
       },
@@ -63,7 +65,7 @@ export const THEMEN: readonly Thema[] = [
     titel: 'Leads',
     kurz: 'Dein Board: vier Listen, jede Person eine Karte.',
     stichworte:
-      'board trello karten liste anlegen neu verschieben interesse rückgängig entfernen lead-blatt bearbeiten löschen filtern',
+      'board trello karten liste anlegen neu verschieben ziehen rückgängig entfernen lead-blatt bearbeiten löschen filtern follow-up followup fällig erledigt nachfassen',
     bloecke: [
       {
         art: 'absatz',
@@ -74,26 +76,31 @@ export const THEMEN: readonly Thema[] = [
         art: 'schritte',
         punkte: [
           'Klick auf [Leads](/leads) und oben rechts auf den blauen Knopf „Lead hinzufügen“.',
-          'Vorname, Nachname und LinkedIn-Link eintragen. Zugehörigkeit wählen.',
-          'Klick auf „Hinzufügen“. Die Karte liegt jetzt oben in „Angeschrieben“.',
+          'Namen und LinkedIn-Link eintragen. Zugehörigkeit und Follow-up wählen.',
+          'Klick auf „Hinzufügen“. Die Karte liegt jetzt in „Angeschrieben“.',
         ],
       },
       { art: 'zwischentitel', text: 'Karte verschieben' },
       {
+        art: 'absatz',
+        text: 'Zieh die Karte in eine andere Liste. Oder klick sie an und wähl dort die Liste. Verklickt? Unten erscheint kurz „Rückgängig“.',
+      },
+      { art: 'zwischentitel', text: 'Follow-up' },
+      {
         art: 'liste',
         punkte: [
-          'In „Angeschrieben“: Der grüne Knopf „Hat Interesse“ legt die Karte in „Gespräch vereinbart“. Der rote Knopf „Kein Interesse“ legt sie in „Verloren“.',
-          'In „Gespräch vereinbart“: Der grüne Knopf „Im Geschäft“ legt sie in „Im Geschäft“. Der rote Knopf „Kein Interesse“ legt sie in „Verloren“.',
-          'Du kannst eine Karte auch in eine andere Liste ziehen. Verklickt? Unten erscheint kurz „Rückgängig“ – ein Klick legt die Karte zurück.',
+          'Das Follow-up ist der Tag, an dem du die Person noch einmal anschreibst. Es steht unter dem LinkedIn-Link.',
+          'Klick darauf und wähl: in 3 Tagen, in 1 Woche, in 2 Wochen oder ein Datum.',
+          'Oben zeigt „Heute fällig“, wer heute dran ist. Angeschrieben? Klick auf das Follow-up und auf „Erledigt“ – oder wähl den nächsten Tag.',
         ],
       },
       { art: 'zwischentitel', text: 'Karte finden und öffnen' },
       {
         art: 'liste',
         punkte: [
-          'Oben tippst du im Feld „Suchen“ einen Namen oder eine Firma. Daneben wählst du „Alle“ oder eine Person. Beides blendet Karten nur aus.',
-          'Ein Klick auf die Karte öffnet sie: Name, Anrede, Firma, LinkedIn-Link, Zugehörigkeit, Liste, Notiz und E-Mail-Erlaubnis. Ändern und auf „Speichern“ klicken.',
-          '„Karte entfernen“ ganz unten nimmt die Karte nur vom Board. Gelöscht wird nichts.',
+          'Im Feld „Suchen“ tippst du Name oder Firma. Daneben wählst du eine Person.',
+          'Ein Klick auf die Karte öffnet sie: Name, Anrede, Firma, LinkedIn-Link, Zugehörigkeit, Liste, Follow-up, Notiz und E-Mail-Erlaubnis. Ändern, dann „Speichern“.',
+          '„Karte entfernen“ nimmt die Karte nur vom Board. Gelöscht wird nichts.',
         ],
       },
     ],
@@ -275,7 +282,7 @@ export const THEMEN: readonly Thema[] = [
       {
         art: 'liste',
         punkte: [
-          'Karte anlegen zählt als Angeschrieben, „Hat Interesse“ als Gespräch vereinbart, „Im Geschäft“ als Im Geschäft, „Kein Interesse“ als Verloren – am Tag des Klicks.',
+          'Karte anlegen zählt als Angeschrieben. Eine Karte in „Gespräch vereinbart“, „Im Geschäft“ oder „Verloren“ zählt dort – am Tag, an dem du sie hinlegst.',
           'Schiebst du eine Karte zurück oder klickst auf „Rückgängig“, ist die Zahl wieder weg. Eine Karte vom Board zu nehmen ändert keine Zahlen – außer direkt nach dem Anlegen.',
           'Die Zahl gehört der Person, der die Karte gehört.',
           'Zahlen bis 24.11.2026 stammen aus dem alten CRM.',

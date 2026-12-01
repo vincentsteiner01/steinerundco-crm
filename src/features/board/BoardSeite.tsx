@@ -1,5 +1,7 @@
 // Leads als Board wie Trello (25.11.2026, Neustart als einfaches CRM): vier Listen nebeneinander, jede Karte ein Lead.
-// Hauptweg sind die zwei Knöpfe auf der Karte, Ziehen ist Zusatz; nach jedem Zug ein Toast mit „Rückgängig“.
+// Karten wechseln die Liste durch Ziehen (oder im Lead-Blatt); nach jedem Zug ein Toast mit „Rückgängig“.
+// 01.12.2026 (Mike: „Bei wem ist heute fällig? Den schreibe ich dann einfach noch mal an.“): Jede Karte trägt ihr Follow-up, und
+// „Heute fällig“ im Kopf zeigt nur die Karten, deren Follow-up heute oder früher fällig ist – zusammen mit Suche und Zugehörigkeit.
 // Ab 1280 px stehen die vier Listen im Raster, darunter als quer scrollende Reihe, die einrastet (Telefon: eine Liste je Wisch).
 // Klick auf eine Karte setzt `?lead=<id>` als neuen Verlaufseintrag (Zurück schließt das Blatt) – das Lead-Blatt rendert die
 // Hülle (LeadOutlet), nicht diese Seite.
@@ -12,11 +14,14 @@ import { Button } from '@/components/ui/Button'
 import { cn } from '@/components/ui/cn'
 import { Input } from '@/components/ui/Input'
 import { Segment } from '@/components/ui/Segment'
-import { useBoardKarten, type BoardKarte, type KarteAngelegt } from '@/data/board'
+import { useBoardKarten, useFollowupSetzen, type BoardKarte, type KarteAngelegt } from '@/data/board'
 import { useMeId, useMembers } from '@/data/members'
 import { anzeigeName } from '@/lib/mitglied'
+import { useHeute } from '@/lib/useHeute'
 import { useIstTelefon } from '@/lib/useMediaQuery'
+import type { Tag } from '@/lib/zeit'
 import type { Member } from '@/types/domain'
+import { istFaellig } from './followup'
 import { KartenFlaeche } from './Karte'
 import { useKartenAktionen } from './kartenAktionen'
 import { LeadHinzufuegen } from './LeadHinzufuegen'
@@ -40,10 +45,14 @@ export function Component() {
   const { state: verlaufState } = useLocation()
   const [suche, setSuche] = useState('')
   const [person, setPerson] = useState<string>(ALLE)
+  const [nurFaellig, setNurFaellig] = useState(false)
   const [dialog, setDialog] = useState(false)
   const [hervorgehoben, setHervorgehoben] = useState<string | null>(null)
   const [gezogen, setGezogen] = useState<BoardKarte | null>(null)
   const { verschiebe } = useKartenAktionen()
+  const { mutate: setzeFollowup } = useFollowupSetzen()
+  // läuft über Mitternacht mit: was gestern „morgen fällig“ war, ist heute fällig
+  const heute = useHeute()
   const sensoren = useZiehSensoren()
   const board = useRef<HTMLDivElement | null>(null)
   const hoehe = useBoardHoehe(board, isError)
@@ -52,8 +61,11 @@ export function Component() {
     () => sortiereMitglieder(alleMitglieder).filter((m): m is Member & { id: string } => !!m.id),
     [alleMitglieder],
   )
-  const listen = useMemo(() => nachListen(filtereKarten(karten ?? [], { suche, person })), [karten, suche, person])
-  const gefiltert = suche.trim() !== '' || person !== ALLE
+  const passend = useMemo(() => filtereKarten(karten ?? [], { suche, person }), [karten, suche, person])
+  // Die Zahl am Umschalter ist genau das, was er zeigt: fällige Karten nach Suche und Zugehörigkeit
+  const faellige = useMemo(() => passend.filter((k) => istFaellig(k.board_followup_am, heute)), [passend, heute])
+  const listen = useMemo(() => nachListen(nurFaellig ? faellige : passend), [nurFaellig, faellige, passend])
+  const gefiltert = suche.trim() !== '' || person !== ALLE || nurFaellig
 
   const oeffne = useCallback(
     (id: string) => {
@@ -77,11 +89,18 @@ export function Component() {
     // Die Karte soll zu sehen sein: Suche leeren, Personen-Filter nur lösen, wenn er sie verstecken würde
     setSuche('')
     if (person !== ALLE && ergebnis.owner_id !== person) setPerson(ALLE)
+    const karte = karten?.find((k) => k.id === ergebnis.lead_id)
+    // „Heute fällig“ bleibt nur an, wenn die Karte dort auch steht (eine neue Karte ist nie schon fällig)
+    if (ergebnis.status !== 'schon_da' || !istFaellig(karte?.board_followup_am, heute)) setNurFaellig(false)
     setHervorgehoben(ergebnis.lead_id)
     if (ergebnis.status !== 'schon_da') return
-    const karte = karten?.find((k) => k.id === ergebnis.lead_id)
     toast(`${karte ? kartenName(karte) : name} liegt schon in „${listenTitel(ergebnis.liste)}“.`)
   }
+
+  const followup = useCallback(
+    (karte: BoardKarte, am: Tag | null) => setzeFollowup({ id: karte.id, am }),
+    [setzeFollowup],
+  )
 
   const ziehStart = (e: DragStartEvent) => setGezogen(karten?.find((k) => k.id === e.active.id) ?? null)
   const ziehEnde = (e: DragEndEvent) => {
@@ -92,11 +111,12 @@ export function Component() {
 
   return (
     <div className="flex min-w-0 flex-col">
-      {/* Unter 1280 px rutschen Suche und Filter in eine zweite Zeile – der blaue Knopf bleibt immer oben rechts */}
+      {/* Unter 1280 px rutschen Suche und Filter in eine zweite Zeile – der blaue Knopf bleibt immer oben rechts. Am Telefon
+          steht die Suche in voller Breite, die zwei Filter darunter: nebeneinander hätten die drei in 343 px keinen Platz. */}
       <header className="flex flex-wrap items-center gap-3 pt-7 pb-5 max-md:pt-5 max-md:pb-4">
         <h1 className="headline mr-auto">Leads</h1>
-        <div className="flex min-w-0 items-center gap-3 max-xl:order-last max-xl:w-full">
-          <div className="min-w-0 max-md:flex-1 md:w-52">
+        <div className="flex min-w-0 flex-wrap items-center gap-3 max-xl:order-last max-xl:w-full">
+          <div className="min-w-0 max-md:w-full md:w-52">
             <Input
               type="search"
               groesse={telefon ? 'L' : 'M'}
@@ -109,7 +129,7 @@ export function Component() {
           </div>
           <Segment
             ariaLabel="Zugehörigkeit"
-            className="flex-none max-md:h-11!"
+            className="min-w-0 max-md:h-11!"
             wert={person}
             onChange={setPerson}
             optionen={[
@@ -117,6 +137,28 @@ export function Component() {
               ...members.map((m) => ({ key: m.id, label: anzeigeName(m, m.id) })),
             ]}
           />
+          <button
+            type="button"
+            aria-pressed={nurFaellig}
+            // vorgelesen mit Abstand zwischen Wort und Zahl („Heute fällig 3“)
+            aria-label={faellige.length > 0 ? `Heute fällig ${faellige.length}` : undefined}
+            onClick={() => setNurFaellig((an) => !an)}
+            className={cn(
+              // so hoch wie der Filter daneben (34 px, am Telefon 44 px)
+              'flex h-[34px] flex-none items-center gap-1.5 rounded-sm border px-3 text-[13px] font-medium whitespace-nowrap max-md:h-11',
+              'ease-brand transition-[background,border-color,color] duration-[var(--t-1)]',
+              nurFaellig
+                ? 'border-signal bg-signal-tint text-signal'
+                : 'bg-surface-hover text-ink-2 hover:text-ink border-transparent',
+            )}
+          >
+            Heute fällig
+            {faellige.length > 0 ? (
+              <span className="bg-signal text-signal-ink tnum inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[13px] leading-none font-semibold">
+                {faellige.length}
+              </span>
+            ) : null}
+          </button>
         </div>
         <Button variante="primary" groesse="L" icon={Plus} onClick={() => setDialog(true)}>
           Lead hinzufügen
@@ -151,7 +193,7 @@ export function Component() {
             'max-xl:-mx-gutter max-xl:px-gutter max-xl:scroll-px-gutter max-xl:pb-3',
             // Beim Ziehen kein Einrasten: es kämpft sonst mit dem automatischen Weiterscrollen am Rand
             gezogen ? 'snap-none' : 'snap-x max-md:snap-mandatory',
-            // 12 px zwischen den Listen auch im Raster: bei 1280 px Fensterbreite zählt für die zwei Karten-Knöpfe jeder Pixel
+            // 12 px zwischen den Listen auch im Raster: bei 1280 px Fensterbreite zählt für die Karten jeder Pixel
             'xl:grid xl:grid-cols-4 xl:grid-rows-[minmax(0,1fr)] xl:overflow-visible',
           )}
         >
@@ -166,16 +208,16 @@ export function Component() {
               fehler={isError && !karten}
               gefiltert={gefiltert}
               hervorgehoben={hervorgehoben}
+              heute={heute}
               onOeffnen={oeffne}
-              onVerschieben={verschiebe}
+              onFollowup={followup}
             />
           ))}
         </div>
         <DragOverlay dropAnimation={null}>
           {gezogen ? (
-            // @container: die gezogene Karte misst ihre Breite wie in der Liste (gleiche Schriftgröße der Knöpfe)
-            <div inert className="shadow-float @container rotate-1 cursor-grabbing rounded-md">
-              <KartenFlaeche karte={gezogen} member={members.find((m) => m.id === gezogen.owner_id)} />
+            <div inert className="shadow-float rotate-1 cursor-grabbing rounded-md">
+              <KartenFlaeche karte={gezogen} member={members.find((m) => m.id === gezogen.owner_id)} heute={heute} />
             </div>
           ) : null}
         </DragOverlay>

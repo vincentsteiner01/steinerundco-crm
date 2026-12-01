@@ -2,10 +2,12 @@
 // Leitfäden-Seite – gemockt sind nur die Daten (@/data/board, supabase) und die Anmeldung. Geprüft werden die Verträge zwischen
 // den Teilen: /leads → Board, /leitfaeden → Leitfäden, Klick auf eine Karte setzt `?lead=`, die Hülle öffnet darüber das
 // Lead-Blatt (auf jeder Seite außer /email/verfassen), Schließen entfernt nur diesen Parameter. Nur erfundene Namen.
+// 01.12.2026: Die Karte trägt statt der Knöpfe „Hat Interesse“/„Kein Interesse“ ihr Follow-up – eintragen auf der Karte (ohne das
+// Blatt zu öffnen), bearbeiten im Blatt, „Heute fällig“ im Kopf des Boards. Die Uhr steht auf Dienstag, 01.12.2026.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createMemoryRouter, RouterProvider } from 'react-router'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BoardKarte } from '@/data/board'
 
 const m = vi.hoisted(() => ({
@@ -13,6 +15,7 @@ const m = vi.hoisted(() => ({
   lead: null as unknown,
   members: [] as unknown[],
   verschieben: vi.fn(),
+  followup: vi.fn(),
   speichern: vi.fn(),
 }))
 
@@ -28,6 +31,7 @@ vi.mock('@/data/supabase', async () =>
 vi.mock('@/data/board', () => ({
   useBoardKarten: () => ({ data: m.karten, isPending: false, isError: false, refetch: vi.fn() }),
   useKarteVerschieben: () => ({ mutateAsync: m.verschieben }),
+  useFollowupSetzen: () => ({ mutate: m.followup }),
   useKarteAnlegen: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useKarteSpeichern: () => ({ mutate: m.speichern, isPending: false }),
 }))
@@ -69,6 +73,7 @@ const LEAD = vollerLead(1, {
   email: null,
   board_liste: 'angeschrieben',
   board_seit: '2026-11-25T09:00:00+00:00',
+  board_followup_am: '2026-12-01',
 })
 
 const KARTE: BoardKarte = {
@@ -82,6 +87,7 @@ const KARTE: BoardKarte = {
   owner_id: MEMBER_V,
   board_liste: 'angeschrieben',
   board_seit: '2026-11-25T09:00:00+00:00',
+  board_followup_am: '2026-12-01',
 }
 
 function starten(start: string) {
@@ -103,6 +109,8 @@ const blatt = () => screen.findByRole('dialog', { name: 'Petra Probelauf' })
 const hauptnavigation = () => within(screen.getAllByRole('navigation', { name: 'Hauptnavigation' })[0] as HTMLElement)
 
 beforeEach(() => {
+  // nur das Datum steht still – Zeitgeber (waitFor, Lazy-Importe) laufen echt
+  vi.useFakeTimers({ now: new Date('2026-12-01T10:00:00+01:00'), toFake: ['Date'] })
   m.karten = [KARTE]
   m.lead = LEAD
   m.members = [
@@ -110,9 +118,13 @@ beforeEach(() => {
     { id: MEMBER_V, display_name: 'Vincent', short_name: 'Vincent', email: 'vincent@beispiel.test' },
   ]
   m.verschieben.mockReset().mockResolvedValue(null)
+  m.followup.mockReset()
   m.speichern.mockReset()
   useUiStore.setState({ hotkeyScope: 'global', scopeStack: [] })
   localStorage.clear()
+})
+afterEach(() => {
+  vi.useRealTimers()
 })
 
 describe('Zusammenspiel: Router, Hülle, Board, Lead-Blatt, Leitfäden', () => {
@@ -164,12 +176,69 @@ describe('Zusammenspiel: Router, Hülle, Board, Lead-Blatt, Leitfäden', () => {
     expect(await blatt()).toBeInTheDocument()
   })
 
-  it('Knopf auf der Karte verschiebt, ohne das Blatt zu öffnen', async () => {
+  it('auf der Karte stehen keine Knöpfe zum Verschieben mehr – dafür ihr Follow-up; „Erledigt“ leert es, ohne das Blatt zu öffnen', async () => {
     const router = starten('/leads')
-    fireEvent.click(await screen.findByRole('button', { name: 'Hat Interesse' }))
-    expect(m.verschieben).toHaveBeenCalledWith({ id: LEAD.id, liste: 'gespraech' })
+    const followup = await screen.findByRole('button', { name: 'Follow-up heute fällig' })
+    for (const name of ['Hat Interesse', 'Kein Interesse', 'Im Geschäft'])
+      expect(screen.queryByRole('button', { name }), name).toBeNull()
+    fireEvent.click(followup)
+    const popover = within(await screen.findByRole('group', { name: 'Follow-up' }))
+    fireEvent.click(popover.getByRole('button', { name: 'Erledigt' }))
+    expect(m.followup).toHaveBeenCalledWith({ id: LEAD.id, am: null })
+    expect(m.verschieben).not.toHaveBeenCalled()
     expect(ort(router)).toBe('/leads')
     expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('group', { name: 'Follow-up' })).toBeNull()
+  })
+
+  it('Follow-up auf der Karte neu wählen: „In 1 Woche“ trägt den Tag ein', async () => {
+    starten('/leads')
+    fireEvent.click(await screen.findByRole('button', { name: 'Follow-up heute fällig' }))
+    fireEvent.click(
+      within(await screen.findByRole('group', { name: 'Follow-up' })).getByRole('button', { name: 'In 1 Woche' }),
+    )
+    expect(m.followup).toHaveBeenCalledWith({ id: LEAD.id, am: '2026-12-08' })
+  })
+
+  it('„Heute fällig“ im Kopf des Boards zeigt die Anzahl und nur die fälligen Karten', async () => {
+    m.karten = [
+      KARTE,
+      {
+        ...KARTE,
+        id: 'spaeter',
+        first_name: 'Max',
+        last_name: 'Muster',
+        full_name: 'Max Muster',
+        board_followup_am: '2026-12-08',
+      },
+    ]
+    starten('/leads')
+    const umschalter = await screen.findByRole('button', { name: 'Heute fällig 1' })
+    expect(screen.getByRole('button', { name: 'Max Muster' })).toBeInTheDocument()
+    fireEvent.click(umschalter)
+    expect(umschalter).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByRole('button', { name: 'Max Muster' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Petra Probelauf' })).toBeInTheDocument()
+  })
+
+  it('Karte öffnen → im Lead-Blatt das Follow-up bearbeiten → „Speichern“ schreibt nur dieses Feld und schließt', async () => {
+    m.speichern.mockImplementation((_v: unknown, o?: { onSuccess?: () => void }) => o?.onSuccess?.())
+    const router = starten('/leads')
+    fireEvent.click(await screen.findByRole('button', { name: 'Petra Probelauf' }))
+    const dialog = await blatt()
+    // das Blatt zeigt den Tag der Karte
+    expect(await within(dialog).findByLabelText('Follow-up')).toHaveValue('2026-12-01')
+    fireEvent.click(
+      within(within(dialog).getByRole('group', { name: 'Follow-up wählen' })).getByRole('button', {
+        name: 'In 2 Wochen',
+      }),
+    )
+    expect(within(dialog).getByLabelText('Follow-up')).toHaveValue('2026-12-15')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Speichern' }))
+    expect(m.speichern).toHaveBeenCalledTimes(1)
+    expect(m.speichern.mock.calls[0]![0]).toEqual({ id: LEAD.id, patch: { board_followup_am: '2026-12-15' } })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(ort(router)).toBe('/leads')
   })
 
   it('/leitfaeden zeigt die Leitfäden-Seite; ?lead= öffnet das Blatt auch dort und bleibt beim Schließen auf der Seite', async () => {

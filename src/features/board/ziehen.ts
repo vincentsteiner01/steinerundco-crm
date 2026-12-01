@@ -1,8 +1,10 @@
-// Karten ziehen (25.11.2026, Zusatz zu den Knöpfen): @dnd-kit/core mit zwei Sensoren.
+// Karten ziehen (25.11.2026; seit 01.12.2026 der Weg, eine Karte auf dem Board zu verschieben): @dnd-kit/core mit zwei Sensoren.
 // Maus/Stift: ab 8 px Bewegung – darunter bleibt es ein Klick, der das Lead-Blatt öffnet.
 // Finger: erst nach 200 ms Halten – sonst würde jedes Wischen durch eine Liste eine Karte mitnehmen. Der Zeiger-Sensor
 // überlässt Berührungen deshalb dem Finger-Sensor (beide zusammen starteten das Ziehen schon beim Scrollen).
-// Link und Knöpfe auf der Karte tragen `data-kein-ziehen` und starten nie ein Ziehen.
+// Link und Follow-up-Knopf auf der Karte tragen `data-kein-ziehen` und starten nie ein Ziehen. Das Follow-up-Popover liegt im
+// Dokument außerhalb der Karte, gehört in React aber zu ihr (Portal) – seine Ereignisse steigen bis zur Karte auf. Gezogen wird
+// deshalb nur, wenn der Druck im Dokument wirklich auf der Karte liegt.
 import {
   PointerSensor,
   TouchSensor,
@@ -17,7 +19,9 @@ import { istBoardListe, type BoardListe } from './listen'
 
 export const KEIN_ZIEHEN = 'data-kein-ziehen'
 
-export function darfZiehen(ziel: EventTarget | null): boolean {
+/** `karte` = das Element, an dem das Ziehen hängt; ein Druck außerhalb davon (Popover im Portal) zieht nie. */
+export function darfZiehen(ziel: EventTarget | null, karte?: Element | null): boolean {
+  if (karte && !(ziel instanceof Node && karte.contains(ziel))) return false
   return !(ziel instanceof Element && ziel.closest(`[${KEIN_ZIEHEN}]`))
 }
 
@@ -29,7 +33,9 @@ class ZeigerSensor extends PointerSensor {
     {
       eventName: 'onPointerDown',
       handler: (e, optionen) =>
-        e.nativeEvent.pointerType !== 'touch' && darfZiehen(e.nativeEvent.target) && !!zeigerStart?.(e, optionen),
+        e.nativeEvent.pointerType !== 'touch' &&
+        darfZiehen(e.nativeEvent.target, e.currentTarget) &&
+        !!zeigerStart?.(e, optionen),
     },
   ]
 }
@@ -38,7 +44,7 @@ class FingerSensor extends TouchSensor {
   static activators: typeof TouchSensor.activators = [
     {
       eventName: 'onTouchStart',
-      handler: (e, optionen) => darfZiehen(e.nativeEvent.target) && !!fingerStart?.(e, optionen),
+      handler: (e, optionen) => darfZiehen(e.nativeEvent.target, e.currentTarget) && !!fingerStart?.(e, optionen),
     },
   ]
 }

@@ -3,6 +3,7 @@
 // stehen direkt am Formular. Die Anrede wird aus dem Vornamen geraten und lässt sich im Lead-Blatt korrigieren.
 // Der Link wird schon hier geprüft und auf den Profil-Teil gekürzt (lib/url linkedinProfilLink).
 // 26.11.2026: dazu der benutzte Leitfaden (freiwillig; der zuletzt gewählte ist vorgewählt – LeitfadenWahl).
+// 01.12.2026: dazu das Follow-up (Keins · In 3 Tagen · In 1 Woche · In 2 Wochen); auch hier ist die letzte Wahl vorgewählt.
 import { useId, useMemo, useState, type KeyboardEvent } from 'react'
 import { Avatar } from '@/components/ui/Avatar'
 import { Dialog } from '@/components/ui/Dialog'
@@ -13,14 +14,21 @@ import { fehlerMeldung } from '@/data/errors'
 import { useTemplates } from '@/data/templates'
 import { anzeigeName } from '@/lib/mitglied'
 import { linkedinProfilLink } from '@/lib/url'
+import { useHeute } from '@/lib/useHeute'
+import { useIstTelefon } from '@/lib/useMediaQuery'
 import { anredeAusVorname } from '@/lib/vornamen'
 import type { Member } from '@/types/domain'
 import { KEIN_PROFIL_LINK } from './blatt'
+import { FOLLOWUP_SCHNELL, followupAusWahl, letztesFollowup, merkeFollowup, type FollowupWahl } from './followup'
 import { letzterLeitfaden, merkeLeitfaden, vorgewaehlterLeitfaden, waehlbareLeitfaeden } from './leitfaden'
 import { LeitfadenWahl } from './LeitfadenWahl'
 import { Wahl } from './Wahl'
 
 const NAME_FEHLT = 'Bitte einen Namen eingeben'
+const FOLLOWUPS: { key: FollowupWahl; label: string }[] = [
+  { key: 'keins', label: 'Keins' },
+  ...FOLLOWUP_SCHNELL.map((s) => ({ key: s.key, label: s.label })),
+]
 
 type Props = {
   offen: boolean
@@ -51,6 +59,12 @@ export function LeadHinzufuegen({ offen, onOpenChange, members, meId, onAngelegt
     [leitfaeden, offen],
   )
   const leitfadenWert = leitfaden === undefined ? vorgewaehlt : leitfaden
+  // ebenso das Follow-up: undefined = nicht angefasst → die Wahl vom letzten Anlegen
+  const [followup, setFollowup] = useState<FollowupWahl | undefined>(undefined)
+  const gemerktesFollowup = useMemo<FollowupWahl>(() => (offen ? letztesFollowup() : 'keins'), [offen])
+  const followupWert = followup ?? gemerktesFollowup
+  const heute = useHeute()
+  const telefon = useIstTelefon()
 
   const schliessen = (o: boolean) => {
     onOpenChange(o)
@@ -60,6 +74,7 @@ export function LeadHinzufuegen({ offen, onOpenChange, members, meId, onAngelegt
     setLink('')
     setOwner(null)
     setLeitfaden(undefined)
+    setFollowup(undefined)
     setFehler(null)
   }
 
@@ -79,8 +94,11 @@ export function LeadHinzufuegen({ offen, onOpenChange, members, meId, onAngelegt
         ownerId: ownerWert,
         anrede: anredeAusVorname(vorname),
         leitfadenId: leitfadenWert ?? undefined,
+        // der Tag zählt ab dem Augenblick des Anlegens
+        followupAm: followupAusWahl(followupWert, heute) ?? undefined,
       })
       merkeLeitfaden(leitfadenWert)
+      merkeFollowup(followupWert)
       onAngelegt(ergebnis, [vorname.trim(), nachname.trim()].filter(Boolean).join(' '))
       schliessen(false)
     } catch (e) {
@@ -178,6 +196,17 @@ export function LeadHinzufuegen({ offen, onOpenChange, members, meId, onAngelegt
               />
             </Feld>
           ) : null}
+          <Feld label="Follow-up">
+            {/* Am Telefon passen die vier Flächen nicht in eine Zeile (295 px) – dort als 2 × 2 */}
+            <Wahl
+              raster={telefon}
+              ariaLabel="Follow-up"
+              optionen={FOLLOWUPS}
+              wert={followupWert}
+              onChange={setFollowup}
+              className={telefon ? undefined : '[&>button]:px-1.5'}
+            />
+          </Feld>
           {fehler !== null && !amNamen && !amLink ? (
             <p className="text-small text-danger" role="alert">
               {fehler}

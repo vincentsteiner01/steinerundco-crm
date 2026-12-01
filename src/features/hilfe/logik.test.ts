@@ -1,6 +1,8 @@
 // Reine Logik der Hilfe nach dem Neustart (25.11.2026): Themenliste, Suche, Wortlaut-Regeln, Auszeichnung.
 // 26.11.2026: Thema „KPIs“ ist zurück (neuer Schlüssel `kpis`; das alte `kpis-team` bleibt entfernt). Thema „Ziele“ ist neu
 // (Reiter für OKR, Schlüssel `ziele`).
+// 01.12.2026: Die Knöpfe „Hat Interesse“/„Kein Interesse“ sind von den Karten verschwunden – kein Thema nennt sie mehr.
+// „Leads“ erklärt stattdessen Ziehen, das Feld „Liste“ im Lead-Blatt und das Follow-up („Heute fällig“, „Erledigt“).
 // Die Links der Themen prüft links.test.ts gegen die Routentabelle.
 import { describe, expect, it } from 'vitest'
 import { klartext, linkZiele } from './markup'
@@ -71,22 +73,58 @@ describe('Themen', () => {
   })
 
   it('neue Themen bleiben kurz – höchstens eine Bildschirmseite', () => {
-    // Gemessen bei 1440 × 900: „Leads“ (178 Wörter) endet bei 884 px. Wer hier anstößt, kürzt den Text, nicht die Grenze.
+    // Gemessen bei 1440 × 900: „Leads“ (damals 178 Wörter) endet bei 884 px. Wer hier anstößt, kürzt den Text, nicht die Grenze.
     for (const key of NEU) expect(woerter(themaVon(key)!), key).toBeLessThanOrEqual(180)
   })
 
-  it('Leads: vier Listen, die Knöpfe je Liste, Lead-Blatt, Entfernen löscht nichts', () => {
+  it('Leads: vier Listen, verschieben durch Ziehen oder im Lead-Blatt, Lead-Blatt, Entfernen löscht nichts', () => {
     const text = themaText(themaVon('leads')!)
     for (const liste of ['angeschrieben', 'gespräch vereinbart', 'im geschäft', 'verloren'])
       expect(text).toContain(liste)
-    expect(text).toMatch(/in „angeschrieben“: der grüne knopf „hat interesse“ legt die karte in „gespräch vereinbart“/)
-    expect(text).toMatch(/in „gespräch vereinbart“: der grüne knopf „im geschäft“ legt sie in „im geschäft“/)
-    expect(text.match(/der rote knopf „kein interesse“ legt sie in „verloren“/g)).toHaveLength(2)
+    // verschieben: ziehen – oder die Karte anklicken und dort die Liste wählen
+    expect(text).toContain('zieh die karte in eine andere liste')
+    expect(text).toContain('oder klick sie an und wähl dort die liste')
+    expect(text).toMatch(/verklickt\? unten erscheint kurz „rückgängig“/)
     for (const wort of ['lead hinzufügen', 'ziehen', 'rückgängig', 'suchen', 'zugehörigkeit', 'e-mail-erlaubnis'])
       expect(text, wort).toContain(wort)
-    for (const feld of ['name', 'anrede', 'firma', 'linkedin-link', 'liste', 'notiz'])
+    for (const feld of ['name', 'anrede', 'firma', 'linkedin-link', 'liste', 'follow-up', 'notiz'])
       expect(text, feld).toContain(feld)
     expect(text).toMatch(/„karte entfernen“ .*nur vom board\. gelöscht wird nichts/)
+  })
+
+  it('Leads: Follow-up eintragen, „Heute fällig“, „Erledigt“', () => {
+    const thema = themaVon('leads')!
+    expect(
+      bloeckeVon(thema, null)
+        .filter((b) => b.art === 'zwischentitel')
+        .map((b) => b.text),
+    ).toEqual(['Karte hinzufügen', 'Karte verschieben', 'Follow-up', 'Karte finden und öffnen'])
+    const text = themaText(thema)
+    // was es ist und wo es steht
+    expect(text).toContain('das follow-up ist der tag, an dem du die person noch einmal anschreibst')
+    expect(text).toContain('es steht unter dem linkedin-link')
+    // eintragen: die drei schnellen Tage oder ein Datum – auch gleich beim Anlegen
+    expect(text).toContain('klick darauf und wähl: in 3 tagen, in 1 woche, in 2 wochen oder ein datum')
+    expect(text).toContain('zugehörigkeit und follow-up wählen')
+    // „Bei wem ist heute fällig?“ – und der Klick danach
+    expect(text).toContain('oben zeigt „heute fällig“, wer heute dran ist')
+    expect(text).toMatch(/angeschrieben\? klick auf das follow-up und auf „erledigt“ – oder wähl den nächsten tag/)
+  })
+
+  it('kein Thema und keine häufige Frage nennt noch die entfernten Knöpfe', () => {
+    const texte = [
+      ...THEMEN.map((t) => themaText(t)),
+      ...HAEUFIGE_FRAGEN.map((f) => `${f.frage} ${f.antwort}`.toLowerCase()),
+    ]
+    for (const t of texte) expect(t).not.toMatch(/hat interesse|kein interesse|grüne[rn]? knopf|rote[rn]? knopf/)
+    // „Erste Schritte“ schickt stattdessen zum Ziehen
+    expect(themaText(themaVon('erste-schritte')!)).toContain(
+      'hat die person geantwortet? zieh die karte in die passende liste',
+    )
+    // die häufige Frage zum Verklicken stimmt weiter: „Rückgängig“, später zurückziehen
+    const verklickt = HAEUFIGE_FRAGEN.find((f) => f.thema === 'leads')!
+    expect(verklickt.antwort).toContain('„Rückgängig“')
+    expect(verklickt.antwort).toContain('ziehst du die Karte einfach zurück')
   })
 
   it('Leitfäden: blauer Knopf, Platzhalter-Knöpfe, Text kopieren, „Löschen“ archiviert nur', () => {
@@ -122,9 +160,10 @@ describe('Themen', () => {
     expect(text).toContain('die zahl des ganzen tages')
     expect(text).toContain('neu eintragen ersetzt die alte zahl')
     expect(text).toContain('mit „gestern“ trägst du nach')
-    // von selbst: der Klick zählt, zurück nimmt die Zahl heraus, vom Board nehmen ändert nichts
-    expect(text).toMatch(
-      /karte anlegen zählt als angeschrieben, „hat interesse“ als gespräch vereinbart, „im geschäft“ als im geschäft, „kein interesse“ als verloren – am tag des klicks/,
+    // von selbst: die Karte zählt in der Liste, in die sie gelegt wird; zurück nimmt die Zahl heraus, vom Board nehmen ändert nichts
+    expect(text).toContain('karte anlegen zählt als angeschrieben')
+    expect(text).toContain(
+      'eine karte in „gespräch vereinbart“, „im geschäft“ oder „verloren“ zählt dort – am tag, an dem du sie hinlegst',
     )
     expect(text).toMatch(/karte zurück oder klickst auf „rückgängig“, ist die zahl wieder weg/)
     expect(text).toContain('eine karte vom board zu nehmen ändert keine zahlen – außer direkt nach dem anlegen')
@@ -199,9 +238,17 @@ describe('Themen', () => {
     const erstes = (q: string) => sucheThemen(q)[0]?.key
     expect(erstes('board')).toBe('leads')
     expect(erstes('karte hinzufügen')).toBe('leads')
-    // „Kein Interesse“ steht auch in „Erste Schritte“ – das Stichwort holt das Board-Thema nach oben
-    // (das KPI-Thema nennt die Knöpfe auch – es steht dahinter)
-    expect(sucheThemen('kein interesse').map((t) => t.key)).toEqual(['leads', 'erste-schritte', 'kpis'])
+    // die entfernten Knöpfe findet die Suche nirgends mehr
+    expect(sucheThemen('kein interesse')).toEqual([])
+    expect(sucheThemen('hat interesse')).toEqual([])
+    // Follow-up: nur das Board-Thema – auch ohne Bindestrich und mit den Wörtern, die auf der Karte stehen
+    expect(sucheThemen('follow-up').map((t) => t.key)).toEqual(['leads'])
+    expect(sucheThemen('followup').map((t) => t.key)).toEqual(['leads'])
+    expect(erstes('heute fällig')).toBe('leads')
+    expect(erstes('erledigt')).toBe('leads')
+    expect(erstes('ziehen')).toBe('leads')
+    // „verschieben“ ist Stichwort des Board-Themas; „Erste Schritte“ und „KPIs“ sprechen vom Legen und Ziehen
+    expect(erstes('karte verschieben')).toBe('leads')
     expect(sucheThemen('rückgängig').map((t) => t.key)).toEqual(['leads', 'kpis'])
     expect(erstes('karte entfernen')).toBe('leads')
     expect(erstes('platzhalter')).toBe('leitfaeden')

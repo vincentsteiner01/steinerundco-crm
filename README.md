@@ -6,7 +6,7 @@ Internes CRM für Steiner & Co. – zwei Personen, ein Board. Seit dem Neustart 
 
 | Bereich       | Adresse                                                                   | Was dort passiert                                                                                                                                                                                                                                                                                                                                                                              |
 | ------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Leads         | `/leads`                                                                  | Board mit vier Listen: Angeschrieben · Gespräch vereinbart · Im Geschäft · Verloren. Jede Person ist eine Karte; Knöpfe oder Ziehen verschieben sie, „Lead hinzufügen“ legt eine neue an. Ein Klick auf die Karte öffnet das Lead-Blatt (`?lead=<id>`, auf jeder Seite).                                                                                                                       |
+| Leads         | `/leads`                                                                  | Board mit vier Listen: Angeschrieben · Gespräch vereinbart · Im Geschäft · Verloren. Jede Person ist eine Karte mit ihrem Follow-up; Ziehen oder das Lead-Blatt verschieben sie, „Lead hinzufügen“ legt eine neue an. „Heute fällig“ zeigt, wen man noch einmal anschreibt. Ein Klick auf die Karte öffnet das Lead-Blatt (`?lead=<id>`, auf jeder Seite).                                     |
 | Leitfäden     | `/leitfaeden`                                                             | Eigene Texte mit Platzhaltern schreiben, ändern, kopieren. „Löschen“ archiviert nur.                                                                                                                                                                                                                                                                                                           |
 | E-Mail        | `/email/kampagnen` · `/email/antworten` · `/email/postfaecher` · `/email` | Kampagnen über eigene Postfächer, Antworten an einem Ort, Postfächer und Einzelmails (Composer unter `/email/verfassen`).                                                                                                                                                                                                                                                                      |
 | KPIs          | `/kpis`                                                                   | Zahlen je Person oder fürs Team: Vernetzungen versendet · Angenommen · Angeschrieben · Gespräch vereinbart · Im Geschäft · Verloren, dazu E-Mails gesendet · Antworten – für Monat, Woche, 7 oder 30 Tage, mit Vergleich zum Zeitraum davor. Die Vernetzungen trägt jede Person einmal am Tag von Hand ein („Meine Vernetzungen“), alles andere zählt aus den Board-Zügen.                     |
@@ -59,6 +59,18 @@ Der KPI-Reiter des alten CRM ist seit dem 26.11.2026 zurück – verkleinert: Bo
 ## Leitfaden an der Karte
 
 In „Lead hinzufügen“ wählt man den benutzten Leitfaden aus (freiwillig; der zuletzt gewählte ist vorgewählt, im Lead-Blatt änderbar). Gespeichert in `crm.leads.board_leitfaden_id` (Migration `20261126100033_crm_board_leitfaden.sql`; `crm.board_karte_anlegen` hat dafür den Parameter `p_leitfaden`). Eine Auswertung je Leitfaden gibt es noch nicht – die Daten dafür entstehen ab jetzt.
+
+## Follow-ups
+
+Seit 01.12.2026 (Wunsch von Mike): Auf jeder Karte steht unter dem LinkedIn-Link das Follow-up („heute fällig“, „fällig in 3 Tagen“, „überfällig seit …“). Ein Klick setzt es („In 3 Tagen“, „In 1 Woche“, „In 2 Wochen“, Datum) oder hakt es als „Erledigt“ ab; im Lead-Blatt und in „Lead hinzufügen“ lässt es sich ebenfalls eintragen. Der Umschalter „Heute fällig“ im Kopf des Boards zeigt nur fällige Karten. Die Knöpfe „Hat Interesse“ und „Kein Interesse“ gibt es nicht mehr. Gespeichert in `crm.leads.board_followup_am` (Migrationen `20261201100034_crm_board_followup.sql` und `…035…`): Geht die Karte nach „Verloren“ oder vom Board, leert der Server das Follow-up; „Rückgängig“ bringt es zurück.
+
+## Feedback geben (Bug-Report-Tool)
+
+Seit 01.12.2026 wieder da (aus dem Tag `archiv-crm-v1` zurückgeholt, ohne Tastenkürzel): „Feedback geben“ in der Seitenleiste nach „Hilfe“, am Telefon unter „Mehr“. Der Dialog nimmt vorher einen Screenshot auf (`modern-screenshot`), dazu Seite, Fensterbreite und die letzten Konsolen-Einträge; gespeichert in `crm.feedback`, das Bild im privaten Bucket `crm-feedback`. `/feedback` zeigt die eigenen Meldungen mit Status und Antwort. Lesen und beantworten: `bash tools/feedback.sh liste | zeige <id> | status <id> <status> ["<antwort>"]`.
+
+## Attrappe zum Ansehen
+
+`tools/attrappe/server.mjs` stellt Supabase so weit nach, dass die Oberfläche ohne echte Anmeldung und ohne echte Daten läuft (nur erfundene Namen; kein Realtime, keine Rechteprüfung). Start und Umfang: `tools/attrappe/LIESMICH.md`.
 
 ## Ziele (OKR)
 

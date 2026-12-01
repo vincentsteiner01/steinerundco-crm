@@ -1,8 +1,8 @@
 // Runde 2 (900 px): Im Icon-Rail trug JEDER Eintrag den Aktiv-Balken – der Tooltip-Trigger (Radix Slot) verkettete die
 // className-Funktion von NavLink als Text. Nur der aktive Eintrag darf die Aktiv-Klassen tragen.
 // Neustart 25.11.2026: E-Mail als eine Ikone für alle E-Mail-Seiten, unten nur Person und „Abmelden“. Seit 26.11.2026 acht
-// Ikonen – KPIs steht nach E-Mail, Ziele (OKR) nach KPIs.
-import { render, screen, within } from '@testing-library/react'
+// Ikonen – KPIs steht nach E-Mail, Ziele (OKR) nach KPIs. 01.12.2026: nach „Hilfe“ die Ikone „Feedback geben“ (Knopf).
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/Tooltip'
@@ -73,8 +73,30 @@ describe('IconRail', () => {
     expect(screen.getByRole('link', { name: 'KPIs' })).not.toHaveAttribute('aria-current')
   })
 
-  it('sonst nichts: keine Suche, kein Feedback – nur „Abmelden“ als Knopf', () => {
+  it('sonst nichts: keine Suche – als Knöpfe nur „Feedback geben“ (nach „Hilfe“) und „Abmelden“', () => {
     rendern('/leads')
-    expect(screen.getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Abmelden'])
+    expect(screen.getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([
+      'Feedback geben',
+      'Abmelden',
+    ])
+  })
+
+  it('„Feedback geben“: letzte Ikone der Navigation, so groß wie die übrigen, mit Namen im Tooltip – öffnet den Dialog über das Ereignis', async () => {
+    rendern('/leads')
+    const nav = screen.getByRole('navigation', { name: 'Hauptnavigation' })
+    const knopf = within(nav).getByRole('button', { name: 'Feedback geben' })
+    expect(nav.lastElementChild).toBe(knopf)
+    expect(knopf).not.toHaveAttribute('href')
+    expect(knopf.querySelector('svg')).not.toBeNull()
+    expect(knopf.className.split(/\s+/)).toEqual(expect.arrayContaining(['h-10', 'w-full']))
+    expect(knopf.querySelector('kbd')).toBeNull()
+    const h = vi.fn()
+    window.addEventListener('crm:feedback', h)
+    fireEvent.click(knopf)
+    expect(h).toHaveBeenCalledTimes(1)
+    window.removeEventListener('crm:feedback', h)
+    // Tooltip: der Name – ohne Tastenhinweis
+    fireEvent.focus(knopf)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(/^Feedback geben$/)
   })
 })

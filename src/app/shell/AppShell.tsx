@@ -11,10 +11,14 @@ import { useSeitenwechselScroll } from './useSeitenwechselScroll'
 
 // Phone-Topbar (Radix-Dropdown ≈ 10 kB gzip) nur unter 768 px laden – auf dem Desktop bleibt sie aus dem initialen Bundle.
 const PhoneTopbar = lazy(() => import('./PhoneTopbar').then((m) => ({ default: m.PhoneTopbar })))
+// Feedback-Steuerung (Dialog mit Screenshot, „Claude hat geantwortet“-Toasts – selbst unsichtbar): nachgeladen, nicht im
+// Start-Bündel (E22). Der Einstieg „Feedback geben“ steht in Sidebar, Icon-Rail und unter „Mehr“ und kennt nur das Ereignis.
+const FeedbackKnopf = lazy(() => import('@/features/feedback/public').then((m) => ({ default: m.FeedbackKnopf })))
 
 /**
  * Rahmen der App (Neustart 25.11.2026): Grid 232px 1fr (≥ 1024), 64px 1fr (768–1023), 1fr (< 768). Enthält nur noch Navigation,
- * Outlet, OfflineBanner, das Lead-Blatt (LeadOutlet, `?lead=`) und die drei globalen Tasten. Toaster: providers.tsx.
+ * Outlet, OfflineBanner, das Lead-Blatt (LeadOutlet, `?lead=`), die drei globalen Tasten und – seit 01.12.2026 wieder – die
+ * nachgeladene Feedback-Steuerung. Toaster: providers.tsx.
  */
 export function AppShell() {
   const location = useLocation()
@@ -58,6 +62,9 @@ export function AppShell() {
       <div className="md:hidden">
         <TabLeiste />
       </div>
+      <Suspense fallback={null}>
+        <FeedbackKnopf />
+      </Suspense>
       <GlobaleTasten />
     </div>
   )

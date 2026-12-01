@@ -1,9 +1,10 @@
 // „Lead hinzufügen“ gegen einen gemockten Supabase-Client (26.11.2026): Der LinkedIn-Link wird im Formular geprüft und auf den
 // Profil-Teil gekürzt, bevor das RPC crm.board_karte_anlegen gerufen wird. Was kein Profil-Link ist, steht sofort am Feld –
 // ohne Anfrage (vorher: „400 (Bad Request)“ in der Konsole). Nur erfundene Namen.
+// 01.12.2026: dazu das Follow-up – die Auswahl geht als Kalendertag (`p_followup`) an das RPC; „Keins“ schickt den Parameter nicht.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Member } from '@/types/domain'
 
 vi.mock('@/data/supabase', async () => (await import('@/test/supabaseMock')).supabaseMock())
@@ -123,5 +124,76 @@ describe('Lead hinzufügen: LinkedIn-Link', () => {
     expect(await d.findByRole('alert')).toHaveTextContent(KEIN_PROFIL)
     expect(d.getByLabelText('LinkedIn-Link')).toHaveAttribute('aria-invalid', 'true')
     expect(onAngelegt).not.toHaveBeenCalled()
+  })
+})
+
+// 01.12.2026 (Mike: „einfach die Möglichkeit geben, Follow-ups einzutragen“)
+describe('Lead hinzufügen: Follow-up', () => {
+  // Donnerstag, 3. Dezember 2026 – nur das Datum steht still
+  beforeEach(() => {
+    window.localStorage.clear()
+    vi.useFakeTimers({ now: new Date('2026-12-03T10:00:00+01:00'), toFake: ['Date'] })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+  const wahl = (d: Dialog) => d.getByRole('group', { name: 'Follow-up' })
+  /** Was beim RPC ankam – so, wie es über die Leitung geht (undefined fällt weg). */
+  const gesendet = () =>
+    JSON.parse(JSON.stringify(vi.mocked(supabase.rpc).mock.calls[0]![1])) as Record<string, unknown>
+
+  it('ohne Wahl („Keins“) geht kein p_followup an die Datenbank', async () => {
+    const { d, onAngelegt } = zeigen()
+    ausfuellen(d, '')
+    hinzufuegen(d)
+    await waitFor(() => expect(onAngelegt).toHaveBeenCalledTimes(1))
+    expect(gesendet()).not.toHaveProperty('p_followup')
+    expect(gesendet()).toMatchObject({ p_vorname: 'Max', p_nachname: 'Muster' })
+  })
+
+  it.each([
+    // Donnerstag + 3 = Sonntag → Montag
+    ['In 3 Tagen', '2026-12-07'],
+    ['In 1 Woche', '2026-12-10'],
+    ['In 2 Wochen', '2026-12-17'],
+  ])('„%s“ geht als p_followup %s mit (Wochenende → nächster Werktag)', async (name, tag) => {
+    const { d, onAngelegt } = zeigen()
+    ausfuellen(d, '')
+    fireEvent.click(within(wahl(d)).getByRole('button', { name }))
+    hinzufuegen(d)
+    await waitFor(() => expect(onAngelegt).toHaveBeenCalledTimes(1))
+    expect(gesendet()).toMatchObject({ p_vorname: 'Max', p_followup: tag })
+  })
+
+  it('scheitert das Anlegen, wird die Wahl nicht gemerkt', async () => {
+    vi.mocked(supabase.rpc).mockResolvedValue({
+      data: null,
+      error: { code: 'P0001', message: 'Diese Person steht auf der Sperrliste' },
+    } as never)
+    const { d } = zeigen()
+    ausfuellen(d, '')
+    fireEvent.click(within(wahl(d)).getByRole('button', { name: 'In 1 Woche' }))
+    hinzufuegen(d)
+    expect(await d.findByRole('alert')).toHaveTextContent('Diese Person steht auf der Sperrliste')
+    expect(window.localStorage.getItem('crm:board:followup')).toBeNull()
+    // die Wahl bleibt im offenen Dialog stehen
+    expect(within(wahl(d)).getByRole('button', { name: 'In 1 Woche' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('eine Zeile mit vier gleich breiten Flächen; am Telefon als 2 × 2-Raster', () => {
+    const { d } = zeigen()
+    expect(wahl(d)).toHaveClass('h-11!', 'w-full')
+    expect(wahl(d)).not.toHaveClass('grid-cols-2')
+    cleanup()
+    vi.stubGlobal('matchMedia', (abfrage: string) => ({
+      matches: abfrage === '(max-width: 767px)',
+      media: abfrage,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
+    const telefon = zeigen()
+    expect(wahl(telefon.d)).toHaveClass('grid!', 'grid-cols-2', 'w-full')
+    expect(within(wahl(telefon.d)).getAllByRole('button')).toHaveLength(4)
   })
 })

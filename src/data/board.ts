@@ -1,10 +1,13 @@
 // Board (25.11.2026, Neustart als einfaches CRM): eine Karte = ein Lead mit `board_liste`. Karten lesen, verschieben, anlegen und
 // das Lead-Blatt speichern. Bewusst nicht im Barrel data/index.ts – nur Board, Lead-Blatt und Team-Seite laden diese Datei.
+// 01.12.2026: dazu das Follow-up an der Karte (`board_followup_am`, ein Kalendertag). Der Server leert es, wenn die Karte nach
+// „Verloren“ geht oder das Board verlässt (Migration 34) – das Board zeigt das schon vor der Antwort so.
 // Regeln (Bauplan § 3): `stage` wird weder gelesen noch geschrieben (alte Trigger hängen daran); jede Abfrage filtert `deleted_at`;
 // Updates immer mit `.eq('id')` und ohne updated_at-Sperre – fremde Trigger setzen updated_at bei jeder Aktivität, das gäbe beim
 // Kartenschieben falsche „hat gerade geändert“-Konflikte. Realtime invalidiert alles unter ['leads'], also auch dieses Board.
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { istBoardListe, type BoardListe } from '@/features/board/listen'
+import type { Tag } from '@/lib/zeit'
 import type { Lead, LeadMitBezug, LeadUpdate, Salutation } from '@/types/domain'
 import { alleSeiten, pruefe } from './_helfer'
 import { BOARD_KEY, BOARD_SCHREIBEN, istBoardKey } from './boardKeys'
@@ -24,6 +27,7 @@ export type BoardKarte = Pick<
   | 'linkedin_url'
   | 'owner_id'
   | 'board_seit'
+  | 'board_followup_am'
 > & { board_liste: BoardListe }
 
 export { BOARD_KEY }
@@ -54,7 +58,7 @@ function ladeLeadsNeu(qc: QueryClient): void {
 }
 
 const SPALTEN =
-  'id, salutation, first_name, last_name, full_name, company_name, linkedin_url, owner_id, board_liste, board_seit'
+  'id, salutation, first_name, last_name, full_name, company_name, linkedin_url, owner_id, board_liste, board_seit, board_followup_am'
 
 type KartenZeile = Omit<BoardKarte, 'board_liste'> & { board_liste: string | null }
 
@@ -72,6 +76,7 @@ function alsKarte(z: KartenZeile): BoardKarte | null {
     owner_id: z.owner_id,
     board_liste: z.board_liste,
     board_seit: z.board_seit,
+    board_followup_am: z.board_followup_am ?? null,
   }
 }
 
@@ -112,7 +117,13 @@ export type KarteVerschieben = {
   liste: BoardListe | null
   /** Nur für „Rückgängig“: der alte Zeitstempel legt die Karte an ihre alte Stelle. Ohne Angabe setzt der Server „jetzt“. */
   seit?: string | null
+  /** Nur für „Rückgängig“: der Follow-up-Tag von vor dem Zug – der Zug nach „Verloren“ oder vom Board hatte ihn geleert. */
+  followupAm?: Tag | null
 }
+
+/** Wie der Server (Trigger leads_board_before_write): In „Verloren“ gibt es nach einem Zug kein Follow-up mehr. */
+const followupNachZug = (liste: BoardListe, vorher: Tag | null, mitgegeben: Tag | null | undefined): Tag | null =>
+  liste === 'verloren' ? null : (mitgegeben ?? vorher)
 
 /**
  * Karte in eine andere Liste legen – sofort sichtbar (optimistisch im Board-Cache), bei Fehler zurück an den alten Platz
@@ -125,20 +136,28 @@ export function useKarteVerschieben() {
     // 25.11.2026: offline nicht pausieren (Voreinstellung 'online') – sonst liegt die Karte sichtbar in der neuen Liste,
     // gespeichert ist nichts. So scheitert der Zug sofort: Karte zurück + Offline-Meldung.
     networkMode: 'always',
-    mutationFn: async ({ id, liste, seit }: KarteVerschieben): Promise<BoardKarte | null> => {
+    mutationFn: async ({ id, liste, seit, followupAm }: KarteVerschieben): Promise<BoardKarte | null> => {
       const patch: LeadUpdate = { board_liste: liste }
       if (liste && seit) patch.board_seit = seit
+      if (liste && followupAm) patch.board_followup_am = followupAm
       const zeile = pruefe(
         await supabase.from('leads').update(patch).eq('id', id).is('deleted_at', null).select(SPALTEN).single(),
       )
       return alsKarte(zeile)
     },
-    onMutate: async ({ id, liste, seit }) => {
+    onMutate: async ({ id, liste, seit, followupAm }) => {
       await qc.cancelQueries({ queryKey: BOARD_KEY })
       const alle = qc.getQueryData<BoardKarte[]>(BOARD_KEY)
       const vorher = alle?.find((k) => k.id === id) ?? null
       if (alle && vorher) {
-        const jetzt = liste ? { ...vorher, board_liste: liste, board_seit: seit ?? new Date().toISOString() } : null
+        const jetzt = liste
+          ? {
+              ...vorher,
+              board_liste: liste,
+              board_seit: seit ?? new Date().toISOString(),
+              board_followup_am: followupNachZug(liste, vorher.board_followup_am, followupAm),
+            }
+          : null
         qc.setQueryData<BoardKarte[]>(BOARD_KEY, einsortiert(alle, id, jetzt))
       }
       return { vorher }
@@ -160,6 +179,60 @@ export function useKarteVerschieben() {
   })
 }
 
+export type FollowupSetzen = {
+  id: string
+  /** Der Tag des Follow-ups; `null` leert es („Erledigt“). */
+  am: Tag | null
+}
+
+/** Das Follow-up einer Karte im Board-Cache setzen; alle anderen Felder bleiben, wie sie gerade sind. */
+function mitFollowup(karten: readonly BoardKarte[], id: string, am: Tag | null): BoardKarte[] {
+  return karten.map((k) => (k.id === id ? { ...k, board_followup_am: am } : k))
+}
+
+/**
+ * Follow-up einer Karte eintragen, ändern oder leeren – sofort sichtbar (optimistisch im Board-Cache), bei Fehler steht der alte
+ * Tag wieder da, mit Fehlermeldung. Zurückgerollt wird nur dieses eine Feld: ein Zug derselben Karte, der inzwischen lief, bleibt.
+ * Die Antwort wird nicht eigens übernommen – bei zwei Wahlen kurz hintereinander gilt die letzte, das Neuladen am Ende bestätigt sie.
+ */
+export function useFollowupSetzen() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationKey: BOARD_SCHREIBEN,
+    // wie beim Verschieben: offline nicht pausieren, sonst stünde der neue Tag auf der Karte, gespeichert wäre nichts
+    networkMode: 'always',
+    mutationFn: async ({ id, am }: FollowupSetzen): Promise<void> => {
+      pruefe(
+        await supabase
+          .from('leads')
+          .update({ board_followup_am: am })
+          .eq('id', id)
+          .is('deleted_at', null)
+          .select('id')
+          .single(),
+      )
+    },
+    onMutate: async ({ id, am }) => {
+      await qc.cancelQueries({ queryKey: BOARD_KEY })
+      const alle = qc.getQueryData<BoardKarte[]>(BOARD_KEY)
+      const vorher = alle?.find((k) => k.id === id) ?? null
+      if (alle && vorher) qc.setQueryData<BoardKarte[]>(BOARD_KEY, mitFollowup(alle, id, am))
+      return { vorher }
+    },
+    onError: (e, { id }, ctx) => {
+      const alle = qc.getQueryData<BoardKarte[]>(BOARD_KEY)
+      if (alle && ctx?.vorher) {
+        qc.setQueryData<BoardKarte[]>(BOARD_KEY, mitFollowup(alle, id, ctx.vorher.board_followup_am))
+      }
+      mutationFehler(e)
+    },
+    onSettled: (_d, _e, { id }) => {
+      if (istLetzterSchreibvorgang(qc)) void qc.invalidateQueries({ queryKey: BOARD_KEY })
+      void qc.invalidateQueries({ queryKey: qk.leads.detail(id) })
+    },
+  })
+}
+
 export type KarteAnlegen = {
   vorname: string
   nachname: string
@@ -169,6 +242,8 @@ export type KarteAnlegen = {
   anrede?: Salutation
   /** Der benutzte Leitfaden (crm.templates.id); ohne Angabe bleibt das Feld leer bzw. wie es war. */
   leitfadenId?: string | null
+  /** Tag des ersten Follow-ups; ohne Angabe hat die Karte keines. */
+  followupAm?: Tag | null
 }
 
 /** Antwort von `crm.board_karte_anlegen`. `uebernommen` = Person war schon gespeichert und liegt jetzt auf dem Board. */
@@ -196,6 +271,7 @@ export function useKarteAnlegen() {
           p_owner: k.ownerId ?? undefined,
           p_anrede: k.anrede,
           p_leitfaden: k.leitfadenId ?? undefined,
+          p_followup: k.followupAm ?? undefined,
         }),
       ) as unknown as KarteAngelegt,
     // Karte sofort oben einsortieren; das Neuladen danach bringt die echte Zeile (Firma und Notiz eines übernommenen Leads)
@@ -214,6 +290,7 @@ export function useKarteAnlegen() {
         owner_id: r.owner_id,
         board_liste: r.liste,
         board_seit: new Date().toISOString(),
+        board_followup_am: k.followupAm ?? null,
       }
       qc.setQueryData<BoardKarte[]>(BOARD_KEY, (alt) => (alt ? einsortiert(alt, karte.id, karte) : alt))
     },
@@ -234,6 +311,7 @@ export type KartePatch = Pick<
   | 'board_liste'
   | 'board_seit'
   | 'board_leitfaden_id'
+  | 'board_followup_am'
 >
 
 /** Lead-Blatt speichern: einfaches Update ohne updated_at-Sperre (der letzte Stand gewinnt). */

@@ -1,6 +1,7 @@
 // Hilfe-Seite nach dem Neustart (25.11.2026): Übersicht mit höchstens drei Fragen, neun kurze Themen aus themen.ts (seit
 // 26.11.2026 mit KPIs und Ziele), Suche (Enter öffnet den ersten Treffer), unbekanntes oder entferntes Thema → /hilfe. Keine
 // Touren, kein Feedback, keine Tastenhinweise.
+// 01.12.2026: Thema „Leads“ mit dem Abschnitt „Follow-up“; die Knöpfe „Hat Interesse“/„Kein Interesse“ kommen nicht mehr vor.
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryRouter, RouterProvider } from 'react-router'
@@ -109,7 +110,7 @@ describe('Hilfe', () => {
     }
   })
 
-  it('Thema Leads: Listen fett, Schritte zum Hinzufügen, Link aufs Board, Weiter zu den Leitfäden', () => {
+  it('Thema Leads: Listen fett, Schritte zum Hinzufügen, Verschieben, Follow-up, Link aufs Board, Weiter zu den Leitfäden', () => {
     rendern('/hilfe/leads')
     expect(screen.getByRole('heading', { level: 2, name: 'Leads' })).toBeInTheDocument()
     for (const liste of ['Angeschrieben', 'Gespräch vereinbart', 'Im Geschäft', 'Verloren'])
@@ -117,9 +118,22 @@ describe('Hilfe', () => {
     expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual([
       'Karte hinzufügen',
       'Karte verschieben',
+      'Follow-up',
       'Karte finden und öffnen',
     ])
     expect(screen.getByText(/oben rechts auf den blauen Knopf „Lead hinzufügen“/)).toBeInTheDocument()
+    // verschieben: ziehen oder im Lead-Blatt – die Knöpfe auf der Karte gibt es nicht mehr
+    expect(
+      screen.getByText(/Zieh die Karte in eine andere Liste\. Oder klick sie an und wähl dort die Liste\./),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('article')).not.toHaveTextContent(/Hat Interesse|Kein Interesse|grüne Knopf|rote Knopf/)
+    // Follow-up: eintragen, „Heute fällig“, „Erledigt“
+    expect(
+      screen.getByText(/Das Follow-up ist der Tag, an dem du die Person noch einmal anschreibst/),
+    ).toBeInTheDocument()
+    expect(screen.getByText(/in 3 Tagen, in 1 Woche, in 2 Wochen oder ein Datum/)).toBeInTheDocument()
+    expect(screen.getByText(/Oben zeigt „Heute fällig“, wer heute dran ist/)).toBeInTheDocument()
+    expect(screen.getByText(/Klick auf das Follow-up und auf „Erledigt“/)).toBeInTheDocument()
     expect(text().getByRole('link', { name: 'Leads' })).toHaveAttribute('href', '/leads')
     const weiter = screen.getByRole('navigation', { name: 'Weitere Themen' })
     expect(weiter).toHaveTextContent('Erste Schritte')
@@ -143,6 +157,11 @@ describe('Hilfe', () => {
     expect(screen.getByText(/Oben steht „Meine Vernetzungen“/)).toBeInTheDocument()
     expect(screen.getByText(/Die kleine Prozentzahl daneben ist der Anteil an der Stufe davor/)).toBeInTheDocument()
     expect(screen.getByText('Zahlen bis 24.11.2026 stammen aus dem alten CRM.')).toBeInTheDocument()
+    // gezählt wird, wohin die Karte gelegt wird – nicht mehr der Klick auf einen Knopf
+    expect(
+      screen.getByText(/Eine Karte in „Gespräch vereinbart“, „Im Geschäft“ oder „Verloren“ zählt dort/),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('article')).not.toHaveTextContent(/Hat Interesse|Kein Interesse/)
     const weiter = screen.getByRole('navigation', { name: 'Weitere Themen' })
     expect(weiter).toHaveTextContent('E-Mail-Kampagnen')
     expect(weiter).toHaveTextContent('Ziele')
@@ -218,6 +237,12 @@ describe('Hilfe', () => {
     expect(router.state.location.pathname).toBe('/hilfe/team-einstellungen')
     fireEvent.change(screen.getByRole('searchbox', { name: 'Hilfe durchsuchen' }), { target: { value: 'xyzzy' } })
     expect(screen.getByText(/Nichts gefunden/)).toBeInTheDocument()
+  })
+
+  it('Erste Schritte: der zweite Handgriff ist das Ziehen in die passende Liste', () => {
+    rendern('/hilfe/erste-schritte')
+    expect(screen.getByText(/Hat die Person geantwortet\? Zieh die Karte in die passende Liste/)).toBeInTheDocument()
+    expect(screen.getByRole('article')).not.toHaveTextContent(/Hat Interesse|Kein Interesse/)
   })
 
   it('unbekanntes oder entferntes Thema → Übersicht', () => {

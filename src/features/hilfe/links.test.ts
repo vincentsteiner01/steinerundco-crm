@@ -2,6 +2,7 @@
 // Neustart standen Verweise auf /heute, /kpis, /feedback und entfernte Einstellungs-Bereiche im Handbuch. Geprüft wird gegen die
 // Routentabelle (ROUTEN): Weiterleitungen alter Adressen und die Seite „nicht gefunden“ zählen nicht als Ziel.
 // 26.11.2026: /kpis ist wieder eine echte Seite und ein gültiges Ziel; /ziele (Reiter „Ziele“, OKR) ist neu.
+// 01.12.2026: /feedback ist wieder eine echte Seite (Meldungen an Claude) und damit ein gültiges Ziel.
 import { matchRoutes } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -41,6 +42,7 @@ describe('Links in den Hilfe-Themen', () => {
       '/kpis',
       '/ziele',
       '/team',
+      '/feedback',
       '/hilfe',
       '/hilfe/leads',
       '/hilfe/kpis',
@@ -51,7 +53,6 @@ describe('Links in den Hilfe-Themen', () => {
     for (const tot of [
       '/heute',
       '/telefon',
-      '/feedback',
       '/auftrag',
       '/leads/papierkorb',
       '/leads/abc', // nur noch Weiterleitung aufs Board

@@ -1,15 +1,19 @@
 import { LogOut } from 'lucide-react'
 import { Link, useLocation, useNavigate } from 'react-router'
-import { aktiverRailPfad, NAV } from '@/app/nav'
+import { aktiverRailPfad, NAV, NAV_FEEDBACK } from '@/app/nav'
 import { PFADE } from '@/app/pfade'
 import { Avatar } from '@/components/ui/Avatar'
 import { Marke } from '@/components/ui/Marke'
 import { Tooltip } from '@/components/ui/Tooltip'
 import { cn } from '@/components/ui/cn'
 import { useAuth } from '@/features/auth/authStore'
+import { feedbackOeffnen } from '@/features/feedback/ereignis'
 import { ALLGEMEIN } from '@/texte/de'
 
-/** 768–1023 px: Sidebar als Icon-Rail 64 px – dieselben sechs Punkte als Ikonen (Tooltip nennt den Namen), unten Person und Abmelden. */
+/**
+ * 768–1023 px: Sidebar als Icon-Rail 64 px – dieselben Punkte als Ikonen (Tooltip nennt den Namen), unten Person und Abmelden.
+ * 01.12.2026: nach „Hilfe“ die Ikone „Feedback geben“ (Knopf, öffnet den Feedback-Dialog).
+ */
 export function IconRail() {
   const navigate = useNavigate()
   const member = useAuth((s) => s.member)
@@ -49,6 +53,16 @@ export function IconRail() {
             </Tooltip>
           ),
         )}
+        <Tooltip side="right" text={NAV_FEEDBACK.label}>
+          <button
+            type="button"
+            aria-label={NAV_FEEDBACK.label}
+            onClick={feedbackOeffnen}
+            className="ease-brand hover:bg-surface-hover hover:text-ink text-ink-2 grid h-10 w-full place-items-center rounded-sm transition-[background,color] duration-[var(--t-1)]"
+          >
+            <NAV_FEEDBACK.icon size={20} strokeWidth={1.75} aria-hidden />
+          </button>
+        </Tooltip>
       </nav>
       <div className="mt-auto grid justify-items-center gap-2">
         <Avatar member={member ? { display_name: member.display_name, email: member.email } : null} groesse={28} />

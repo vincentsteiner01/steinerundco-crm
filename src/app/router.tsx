@@ -3,6 +3,7 @@
 // Neustart 25.11.2026: nur noch Leads (Board), Leitfäden, E-Mail, Team, Einstellungen, Hilfe. Alte Adressen (Lesezeichen,
 // installierte App, Chrome-Erweiterung) leiten auf das Board um, statt auf „Seite nicht gefunden“ zu landen.
 // 26.11.2026: /kpis ist wieder eine echte Seite (KPI-Reiter, verkleinert); /ziele ist neu (Reiter „Ziele“, OKR).
+// 01.12.2026: /feedback ist wieder eine echte Seite (Meldungen an Claude mit Stand und Antwort).
 import { createBrowserRouter, Navigate, useParams, type RouteObject } from 'react-router'
 import { RequireAuth } from '@/features/auth/RequireAuth'
 import { RouteFehler } from './fehler/RouteFehler'
@@ -35,7 +36,6 @@ const ALTE_PFADE = [
   'telefon/*',
   'umsatz',
   'import/*',
-  'feedback',
 ]
 
 /** Routentabelle – getrennt vom Router exportiert, damit der Test die Weiterleitungen ohne Browser prüfen kann. */
@@ -72,6 +72,7 @@ export const ROUTEN: RouteObject[] = [
           { path: 'team', lazy: () => import('@/features/team/TeamSeite') },
           { path: 'hilfe', lazy: () => import('@/features/hilfe/HilfeSeite') },
           { path: 'hilfe/:thema', lazy: () => import('@/features/hilfe/HilfeSeite') },
+          { path: 'feedback', lazy: () => import('@/features/feedback/FeedbackSeite') },
           { path: 'einstellungen', element: <Navigate to="/einstellungen/profil" replace /> },
           { path: 'einstellungen/:bereich', lazy: () => import('@/features/einstellungen/EinstellungenSeite') },
           ...ALTE_PFADE.map((path) => ({ path, element: zumBoard })),

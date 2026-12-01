@@ -1,6 +1,9 @@
-// Board-Seite (25.11.2026) mit gemockten Daten-Hooks: Listen und Karte nach der Skizze der Inhaber, Knöpfe je Liste, Verschieben
-// mit „Rückgängig“ (Liste und board_seit), Suche/Filter, „Weitere anzeigen“, Lead hinzufügen (neu · übernommen · schon da · Fehler),
-// Klick auf die Karte setzt ?lead= als neuen Verlaufseintrag. Nur erfundene Namen. Die Daten-Schicht selbst prüft daten.test.tsx.
+// Board-Seite (25.11.2026) mit gemockten Daten-Hooks: Listen und Karte nach der Skizze der Inhaber, Verschieben durch Ziehen
+// mit „Rückgängig“ (Liste, board_seit und – nach „Verloren“ – das Follow-up), Suche/Filter, „Weitere anzeigen“, Lead hinzufügen
+// (neu · übernommen · schon da · Fehler), Klick auf die Karte setzt ?lead= als neuen Verlaufseintrag.
+// 01.12.2026: keine Knöpfe „Hat Interesse“/„Kein Interesse“/„Im Geschäft“ mehr auf den Karten; dafür die Follow-up-Zeile mit
+// Popover (setzen, ändern, „Erledigt“), die farbige Kante bei fälligen Karten und der Umschalter „Heute fällig“ mit Anzahl.
+// Die Uhr steht auf Dienstag, 01.12.2026. Nur erfundene Namen. Die Daten-Schicht selbst prüft daten.test.tsx.
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate, useNavigationType } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -10,6 +13,8 @@ import type { BoardListe } from './listen'
 const V = 'member-v'
 const M = 'member-m'
 const SEIT = '2026-11-25T09:00:00+00:00'
+/** Dienstag, 1. Dezember 2026, 10 Uhr in Berlin. */
+const JETZT = new Date('2026-12-01T10:00:00+01:00')
 
 const m = vi.hoisted(() => ({
   karten: [] as unknown[],
@@ -18,6 +23,7 @@ const m = vi.hoisted(() => ({
   fehler: false,
   refetch: vi.fn(),
   verschieben: vi.fn(),
+  followup: vi.fn(),
   anlegen: vi.fn(),
   toast: vi.fn(),
   toastUndo: vi.fn(),
@@ -31,6 +37,7 @@ vi.mock('@/data/board', () => ({
     refetch: m.refetch,
   }),
   useKarteVerschieben: () => ({ mutateAsync: m.verschieben }),
+  useFollowupSetzen: () => ({ mutate: m.followup }),
   useKarteAnlegen: () => ({ mutateAsync: m.anlegen, isPending: false }),
 }))
 vi.mock('@/data/templates', () => ({ useTemplates: () => ({ data: m.vorlagen }) }))
@@ -63,6 +70,7 @@ function karte(id: string, liste: BoardListe, name = 'Petra Probelauf', patch: P
     owner_id: V,
     board_liste: liste,
     board_seit: SEIT,
+    board_followup_am: null,
     ...patch,
   }
 }
@@ -107,17 +115,65 @@ const kartenIn = (titel: string) => Array.from(liste(titel).querySelectorAll<HTM
 /** Listenkopf als Text: „Angeschrieben2 Karten“ (die Zahl sichtbar, „Karten“ nur für Screenreader). */
 const kopf = (titel: string) => liste(titel).querySelector('header')
 const karteVon = (id: string) => document.querySelector<HTMLElement>(`[data-karte="${id}"]`)!
+/** Der Follow-up-Knopf der Karte – sein Name ist der Satz, der auf der Karte steht. */
+const followupVon = (id: string) => karteVon(id).querySelector<HTMLButtonElement>('button[data-followup]')!
+/** Öffnet das Follow-up-Popover der Karte. */
+const followupOeffnen = (id: string) => {
+  fireEvent.click(followupVon(id))
+  return within(screen.getByRole('group', { name: 'Follow-up' }))
+}
+const keinPopover = () => expect(screen.queryByRole('group', { name: 'Follow-up' })).toBeNull()
+
+// jsdom kennt kein Layout: fürs Ziehen bekommen die Listen feste Rechtecke nebeneinander, die Karte liegt in ihrer Liste
+const BREITE = 250
+const SPALTE: Record<string, number> = { angeschrieben: 0, gespraech: 1, im_geschaeft: 2, verloren: 3 }
+const rechteck = (x: number, y: number, w: number, h: number) =>
+  ({ x, y, width: w, height: h, left: x, top: y, right: x + w, bottom: y + h, toJSON: () => ({}) }) as DOMRect
+function layoutFuersZiehen() {
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const l = this.closest('[data-liste]')?.getAttribute('data-liste')
+    if (!l) return rechteck(0, 0, 0, 0)
+    const x = (SPALTE[l] ?? 0) * (BREITE + 10)
+    return this.matches('[data-liste]') ? rechteck(x, 0, BREITE, 600) : rechteck(x + 10, 50, BREITE - 20, 150)
+  })
+}
+const ZEIGER = { pointerId: 1, isPrimary: true, button: 0, pointerType: 'mouse' }
+/** Zieht mit der Maus von `griff` in die Liste `ziel` und lässt dort los. */
+async function zieheVon(griff: Element, ziel: BoardListe) {
+  const x = (SPALTE[ziel] ?? 0) * (BREITE + 10) + 40
+  fireEvent.pointerDown(griff, { ...ZEIGER, clientX: 50, clientY: 100 })
+  await act(async () => {
+    fireEvent.pointerMove(document, { ...ZEIGER, clientX: 150, clientY: 110 })
+  })
+  await act(async () => {
+    fireEvent.pointerMove(document, { ...ZEIGER, clientX: x, clientY: 120 })
+  })
+  await act(async () => {
+    fireEvent.pointerUp(document, { ...ZEIGER, clientX: x, clientY: 120 })
+  })
+}
+/** Zieht die Karte an ihrem Namen in eine andere Liste. */
+const ziehe = (id: string, ziel: BoardListe) => zieheVon(karteVon(id).querySelector('h3 button')!, ziel)
+/** dnd-kit schluckt nach dem Loslassen 50 ms lang Klicks (damit das Ablegen kein Klick wird) – abwarten, sonst trifft es den nächsten Test. */
+const nachDemZiehen = () => new Promise((fertig) => setTimeout(fertig, 80))
 
 beforeEach(() => {
+  // nur das Datum steht still – Zeitgeber (waitFor, dnd-kit) laufen echt
+  vi.useFakeTimers({ now: JETZT, toFake: ['Date'] })
   m.vorlagen = []
   window.localStorage.clear()
   m.laedt = false
   m.fehler = false
   m.refetch.mockClear()
   m.verschieben.mockReset().mockResolvedValue(null)
+  m.followup.mockReset()
   m.anlegen.mockReset()
   m.toast.mockClear()
   m.toastUndo.mockClear()
+})
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
 })
 
 describe('Board: Listen und Karten', () => {
@@ -175,7 +231,7 @@ describe('Board: Listen und Karten', () => {
     expect(within(zeile).getByRole('button', { name: 'Erneut versuchen' })).toHaveClass('h-11')
   })
 
-  it('Karte nach Skizze: @Zugehörigkeit, Name, LinkedIn-Link in neuem Tab, grüner und roter Knopf', () => {
+  it('Karte nach Skizze: @Zugehörigkeit, Name, LinkedIn-Link in neuem Tab, darunter das Follow-up', () => {
     zeigen([karte('a', 'angeschrieben', 'Petra Probelauf'), karte('b', 'angeschrieben', 'Max Muster', { owner_id: M })])
     const a = within(karteVon('a'))
     expect(a.getByText('@Vincent')).toBeInTheDocument()
@@ -184,27 +240,38 @@ describe('Board: Listen und Karten', () => {
     expect(link).toHaveAttribute('href', 'https://www.linkedin.com/in/a/')
     expect(link).toHaveAttribute('target', '_blank')
     expect(link).toHaveAttribute('rel', expect.stringContaining('noopener'))
-    expect(a.getByRole('button', { name: 'Hat Interesse' })).toHaveClass('bg-done', 'h-11')
-    expect(a.getByRole('button', { name: 'Kein Interesse' })).toHaveClass('bg-danger', 'h-11')
+    // direkt unter dem Link, als Knopf
+    const followup = a.getByRole('button', { name: 'Follow-up eintragen' })
+    expect(link.nextElementSibling).toBe(followup)
     expect(within(karteVon('b')).getByText('@Mike')).toBeInTheDocument()
   })
 
-  it('die zwei Knöpfe stehen nebeneinander und gleich breit; die Reihe bricht nur um, wenn ein Text nicht passt – 44 px hoch', () => {
-    zeigen([karte('a', 'angeschrieben')])
-    const gruen = within(karteVon('a')).getByRole('button', { name: 'Hat Interesse' })
-    const rot = within(karteVon('a')).getByRole('button', { name: 'Kein Interesse' })
-    // jsdom rechnet kein Layout: geprüft wird die Bauart (flex-wrap als Sicherung, gleiche Grundbreite 0, nie schmaler als
-    // der Text); dass bei 1280/1366/1440/1024/390 px beide nebeneinander stehen und nichts abgeschnitten ist, misst die
-    // Sichtprüfung im Browser
-    expect(gruen.parentElement).toBe(rot.parentElement)
-    expect(gruen.parentElement).toHaveClass('flex', 'flex-wrap', 'gap-1.5', '-mx-1')
-    for (const knopf of [gruen, rot]) {
-      expect(knopf).toHaveClass('h-11', 'grow', 'basis-0', 'min-w-max', 'whitespace-nowrap')
-      // 13 px in schmalen Listen, 14 px ab 240 px Listenbreite; schmaler Innenabstand statt px-4 – 2 px, damit das Paar bei
-      // 1280 px auch dann nebeneinander bleibt, wenn der Rollbalken der Karte 5 px nimmt (Mac mit Maus)
-      expect(knopf).toHaveClass('text-[13px]!', '@[240px]:text-[14px]!', 'px-0.5!')
-    }
-    expect(rot.className).not.toMatch(/truncate|overflow-hidden/)
+  it('in keiner Liste gibt es noch „Hat Interesse“, „Kein Interesse“ oder „Im Geschäft“ als Knopf – jede Karte hat Name und Follow-up', () => {
+    zeigen([karte('a', 'angeschrieben'), karte('g', 'gespraech'), karte('i', 'im_geschaeft'), karte('v', 'verloren')])
+    for (const name of ['Hat Interesse', 'Kein Interesse', 'Im Geschäft'])
+      expect(screen.queryByRole('button', { name }), name).toBeNull()
+    expect(document.querySelector('.bg-done, .bg-danger')).toBeNull()
+    for (const id of ['a', 'g', 'i', 'v'])
+      expect(
+        within(karteVon(id))
+          .getAllByRole('button')
+          .map((b) => b.textContent),
+        id,
+      ).toEqual(['Petra Probelauf', 'Follow-up eintragen'])
+  })
+
+  it('die Follow-up-Zeile ist ein Knopf über die Kartenbreite; ihre Trefferfläche reicht bis zur Unterkante der Karte (44 px)', () => {
+    zeigen([karte('a', 'angeschrieben', 'Petra Probelauf', { board_followup_am: '2026-11-20' })])
+    const knopf = followupVon('a')
+    // jsdom rechnet kein Layout: geprüft wird die Bauart. Sichtbar mindestens 32 px, je 6 px über den Text hinaus; die
+    // Trefferfläche (::before) reicht 12 px darunter bis an den Kartenrand – zusammen 44 px, ohne die Karte höher zu machen
+    expect(knopf).toHaveClass('min-h-8', 'w-[calc(100%+12px)]', '-mx-1.5', 'px-1.5')
+    expect(knopf).toHaveClass('before:absolute', 'before:inset-x-0', 'before:top-0', 'before:-bottom-3')
+    // 4 px Abstand zum Link darüber: dessen Trefferfläche reicht 4 px nach unten, die zwei überlappen sich nicht
+    expect(knopf).toHaveClass('mt-1')
+    // kleinste Schrift 13 px; ein langer Satz bricht um, statt abgeschnitten zu werden
+    expect(knopf).toHaveClass('text-small', 'text-left')
+    expect(knopf.className).not.toMatch(/truncate|overflow-hidden|whitespace-nowrap/)
   })
 
   it('Karte ohne LinkedIn-Link kommt ohne Link aus; fremde Adressen werden nie verlinkt', () => {
@@ -214,24 +281,15 @@ describe('Board: Listen und Karten', () => {
     ])
     expect(screen.queryByRole('link')).toBeNull()
   })
-
-  it('Knöpfe je Liste: Angeschrieben und Gespräch vereinbart je zwei, Im Geschäft und Verloren keine', () => {
-    zeigen([karte('a', 'angeschrieben'), karte('g', 'gespraech'), karte('i', 'im_geschaeft'), karte('v', 'verloren')])
-    const knoepfe = (id: string) =>
-      within(karteVon(id))
-        .getAllByRole('button')
-        .map((b) => b.textContent)
-    expect(knoepfe('a')).toEqual(['Petra Probelauf', 'Hat Interesse', 'Kein Interesse'])
-    expect(knoepfe('g')).toEqual(['Petra Probelauf', 'Im Geschäft', 'Kein Interesse'])
-    expect(knoepfe('i')).toEqual(['Petra Probelauf'])
-    expect(knoepfe('v')).toEqual(['Petra Probelauf'])
-  })
 })
 
-describe('Board: Verschieben mit Rückgängig', () => {
-  it('„Hat Interesse“ legt die Karte nach „Gespräch vereinbart“; Rückgängig stellt Liste und board_seit wieder her', async () => {
+describe('Board: Verschieben durch Ziehen, mit Rückgängig', () => {
+  beforeEach(layoutFuersZiehen)
+  afterEach(nachDemZiehen)
+
+  it('Karte mit der Maus nach „Gespräch vereinbart“ ziehen; Rückgängig stellt Liste und board_seit wieder her', async () => {
     zeigen([karte('a', 'angeschrieben')])
-    fireEvent.click(within(karteVon('a')).getByRole('button', { name: 'Hat Interesse' }))
+    await ziehe('a', 'gespraech')
     expect(m.verschieben).toHaveBeenCalledWith({ id: 'a', liste: 'gespraech' })
     await waitFor(() => expect(m.toastUndo).toHaveBeenCalledTimes(1))
     const [text, zurueck] = m.toastUndo.mock.calls[0] as [string, () => Promise<void>]
@@ -241,38 +299,70 @@ describe('Board: Verschieben mit Rückgängig', () => {
       await zurueck()
     })
     expect(m.verschieben).toHaveBeenLastCalledWith({ id: 'a', liste: 'angeschrieben', seit: SEIT })
+    // das Ziehen war kein Klick: das Lead-Blatt bleibt zu
+    expect(screen.getByTestId('ort')).not.toHaveTextContent('lead=')
   })
 
-  it('„Kein Interesse“ legt nach „Verloren“, „Im Geschäft“ nach „Im Geschäft“', async () => {
+  it('nach „Verloren“ und nach „Im Geschäft“ ziehen', async () => {
     zeigen([karte('a', 'angeschrieben'), karte('g', 'gespraech')])
-    fireEvent.click(within(karteVon('a')).getByRole('button', { name: 'Kein Interesse' }))
+    await ziehe('a', 'verloren')
     expect(m.verschieben).toHaveBeenLastCalledWith({ id: 'a', liste: 'verloren' })
-    fireEvent.click(within(karteVon('g')).getByRole('button', { name: 'Im Geschäft' }))
+    await ziehe('g', 'im_geschaeft')
     expect(m.verschieben).toHaveBeenLastCalledWith({ id: 'g', liste: 'im_geschaeft' })
     await waitFor(() => expect(m.toastUndo).toHaveBeenCalledTimes(2))
     expect(m.toastUndo.mock.calls.map((c) => c[0])).toEqual(['Jetzt in „Verloren“.', 'Jetzt in „Im Geschäft“.'])
   })
 
-  it('nur der erste Klick zählt – ein Doppelklick trifft nicht die nachrückende Karte', () => {
-    zeigen([karte('a', 'angeschrieben'), karte('b', 'angeschrieben', 'Max Muster')])
-    fireEvent.click(within(karteVon('a')).getByRole('button', { name: 'Hat Interesse' }), { detail: 1 })
-    fireEvent.click(within(karteVon('b')).getByRole('button', { name: 'Hat Interesse' }), { detail: 2 })
-    expect(m.verschieben).toHaveBeenCalledTimes(1)
-    expect(m.verschieben).toHaveBeenCalledWith({ id: 'a', liste: 'gespraech' })
+  it('in der eigenen Liste losgelassen: nichts geschieht', async () => {
+    zeigen([karte('a', 'angeschrieben')])
+    await ziehe('a', 'angeschrieben')
+    expect(m.verschieben).not.toHaveBeenCalled()
+    expect(m.toastUndo).not.toHaveBeenCalled()
+  })
+
+  // Der Server leert das Follow-up, wenn die Karte nach „Verloren“ geht – „Rückgängig“ bringt den alten Tag wieder mit
+  it('nach „Verloren“ gezogen: Rückgängig gibt neben board_seit auch das Follow-up wieder mit', async () => {
+    zeigen([karte('a', 'gespraech', 'Petra Probelauf', { board_followup_am: '2026-12-08' })])
+    await ziehe('a', 'verloren')
+    expect(m.verschieben).toHaveBeenCalledWith({ id: 'a', liste: 'verloren' })
+    await waitFor(() => expect(m.toastUndo).toHaveBeenCalledTimes(1))
+    const [, zurueck] = m.toastUndo.mock.calls[0] as [string, () => Promise<void>]
+    await act(async () => {
+      await zurueck()
+    })
+    expect(m.verschieben).toHaveBeenLastCalledWith({
+      id: 'a',
+      liste: 'gespraech',
+      seit: SEIT,
+      followupAm: '2026-12-08',
+    })
+  })
+
+  // Bei jedem anderen Zug bleibt das Follow-up stehen – wer danach ein neues einträgt, behält es auch nach „Rückgängig“
+  it('in eine andere Liste als „Verloren“ gezogen: Rückgängig fasst das Follow-up nicht an', async () => {
+    zeigen([karte('a', 'angeschrieben', 'Petra Probelauf', { board_followup_am: '2026-12-08' })])
+    await ziehe('a', 'gespraech')
+    await waitFor(() => expect(m.toastUndo).toHaveBeenCalledTimes(1))
+    const [, zurueck] = m.toastUndo.mock.calls[0] as [string, () => Promise<void>]
+    await act(async () => {
+      await zurueck()
+    })
+    expect(m.verschieben).toHaveBeenLastCalledWith({ id: 'a', liste: 'angeschrieben', seit: SEIT })
   })
 
   it('scheitert der Zug, gibt es keinen Rückgängig-Toast (den Fehler meldet die Daten-Schicht)', async () => {
     m.verschieben.mockRejectedValue(new Error('nein'))
     zeigen([karte('a', 'angeschrieben')])
-    fireEvent.click(within(karteVon('a')).getByRole('button', { name: 'Hat Interesse' }))
+    await ziehe('a', 'gespraech')
     await act(async () => {})
+    expect(m.verschieben).toHaveBeenCalledTimes(1)
     expect(m.toastUndo).not.toHaveBeenCalled()
   })
 
   // Abnahme 26.11.2026: Antwort des ersten Zugs nach 1200 ms, die des zweiten nach 200 ms – der Toast des ersten ersetzte
   // den des zweiten, „Rückgängig“ nahm den ersten Zug zurück.
   describe('zwei Züge, die Antworten überholen sich', () => {
-    const zweiZuege = (zweiterScheitert = false) => {
+    const zweiZuege = async (zweiterScheitert = false) => {
       let ersteAntwort!: () => void
       m.verschieben.mockReturnValueOnce(
         new Promise<null>((fertig) => {
@@ -281,13 +371,14 @@ describe('Board: Verschieben mit Rückgängig', () => {
       )
       if (zweiterScheitert) m.verschieben.mockRejectedValueOnce(new Error('nein'))
       zeigen([karte('a', 'angeschrieben', 'Jonas Schablone'), karte('b', 'angeschrieben', 'Lukas Attrappe')])
-      fireEvent.click(within(karteVon('a')).getByRole('button', { name: 'Hat Interesse' }))
-      fireEvent.click(within(karteVon('b')).getByRole('button', { name: 'Kein Interesse' }))
+      await ziehe('a', 'gespraech')
+      await ziehe('b', 'verloren')
+      expect(m.verschieben).toHaveBeenCalledTimes(2)
       return { ersteAntwort }
     }
 
     it('erste Antwort spät, zweite früh: es bleibt bei einem Toast, „Rückgängig“ nimmt den zweiten Zug zurück', async () => {
-      const { ersteAntwort } = zweiZuege()
+      const { ersteAntwort } = await zweiZuege()
       await waitFor(() => expect(m.toastUndo).toHaveBeenCalledTimes(1))
       await act(async () => {
         ersteAntwort()
@@ -302,7 +393,7 @@ describe('Board: Verschieben mit Rückgängig', () => {
     })
 
     it('scheitert der zweite Zug, bekommt der erste sein „Rückgängig“, sobald seine Antwort da ist', async () => {
-      const { ersteAntwort } = zweiZuege(true)
+      const { ersteAntwort } = await zweiZuege(true)
       await act(async () => {})
       expect(m.toastUndo).not.toHaveBeenCalled()
       await act(async () => {
@@ -318,78 +409,386 @@ describe('Board: Verschieben mit Rückgängig', () => {
     })
   })
 
-  it('ein Knopf auf der Karte öffnet nicht das Lead-Blatt; der Klick auf den Namen setzt ?lead=', () => {
+  it('Ziehen am Follow-up-Knopf oder am LinkedIn-Link startet nicht', async () => {
     zeigen([karte('a', 'angeschrieben')])
-    fireEvent.click(within(karteVon('a')).getByRole('button', { name: 'Kein Interesse' }))
-    expect(screen.getByTestId('ort')).toHaveTextContent('/leads')
-    expect(screen.getByTestId('ort')).not.toHaveTextContent('lead=')
-    fireEvent.click(within(karteVon('a')).getByRole('button', { name: 'Petra Probelauf' }))
-    expect(screen.getByTestId('ort')).toHaveTextContent('/leads?lead=a')
+    await zieheVon(followupVon('a'), 'verloren')
+    await zieheVon(within(karteVon('a')).getByRole('link', { name: 'LinkedIn-Profil' }), 'verloren')
+    expect(m.verschieben).not.toHaveBeenCalled()
+  })
+
+  // Das Popover liegt im Dokument außerhalb der Karte, gehört in React aber zu ihr – seine Ereignisse steigen bis zur Karte auf
+  it('Ziehen im offenen Follow-up-Popover zieht die Karte nicht mit', async () => {
+    zeigen([karte('a', 'angeschrieben')])
+    const popover = followupOeffnen('a')
+    await zieheVon(popover.getByText('Follow-up'), 'verloren')
+    await zieheVon(popover.getByRole('button', { name: 'In 1 Woche' }), 'verloren')
+    expect(m.verschieben).not.toHaveBeenCalled()
   })
 })
 
-// Fund 36 (25.11.2026): Nach einem Zug per Knopf verschwand die Karte samt Fokus – er fiel auf <body>
-describe('Board: Fokus nach einem Zug per Knopf', () => {
-  const zeichne = (karten: BoardKarte[], onVerschieben = vi.fn()) => (
+describe('Board: Follow-up auf der Karte', () => {
+  it.each([
+    [null, 'keins', 'Follow-up eintragen'],
+    ['2026-11-28', 'ueberfaellig', 'Follow-up überfällig seit 3 Tagen'],
+    ['2026-11-30', 'ueberfaellig', 'Follow-up überfällig seit gestern'],
+    ['2026-12-01', 'heute', 'Follow-up heute fällig'],
+    ['2026-12-02', 'offen', 'Follow-up morgen fällig'],
+    ['2026-12-04', 'offen', 'Follow-up fällig in 3 Tagen'],
+    ['2026-12-08', 'offen', 'Follow-up fällig in 1 Woche'],
+    ['2026-12-15', 'offen', 'Follow-up fällig in 2 Wochen'],
+    ['2027-01-12', 'offen', 'Follow-up am 12.01.'],
+  ])('Follow-up %s: die Zeile sagt „%s“ → „%s“', (am, stand, text) => {
+    zeigen([karte('a', 'angeschrieben', 'Petra Probelauf', { board_followup_am: am })])
+    expect(within(karteVon('a')).getByRole('button', { name: text })).toBe(followupVon('a'))
+    expect(followupVon('a')).toHaveAttribute('data-followup', stand)
+  })
+
+  it('Farben: keins leise, offen ruhig, heute in der Signalfarbe, überfällig in Orange – beides deutlich', () => {
+    zeigen([
+      karte('k', 'angeschrieben', 'Kim Keins'),
+      karte('o', 'angeschrieben', 'Olaf Offen', { board_followup_am: '2026-12-04' }),
+      karte('h', 'angeschrieben', 'Hanna Heute', { board_followup_am: '2026-12-01' }),
+      karte('u', 'angeschrieben', 'Uwe Ueberfaellig', { board_followup_am: '2026-11-20' }),
+    ])
+    expect(followupVon('k')).toHaveClass('text-ink-3')
+    expect(followupVon('o')).toHaveClass('text-ink-2')
+    expect(followupVon('h')).toHaveClass('text-signal', 'bg-signal-tint', 'font-semibold')
+    expect(followupVon('u')).toHaveClass('text-overdue', 'bg-overdue-tint', 'font-semibold')
+  })
+
+  it('fällige und überfällige Karten tragen links eine farbige Kante, alle anderen nicht', () => {
+    zeigen([
+      karte('k', 'angeschrieben', 'Kim Keins'),
+      karte('o', 'angeschrieben', 'Olaf Offen', { board_followup_am: '2026-12-02' }),
+      karte('h', 'gespraech', 'Hanna Heute', { board_followup_am: '2026-12-01' }),
+      karte('u', 'im_geschaeft', 'Uwe Ueberfaellig', { board_followup_am: '2026-11-20' }),
+    ])
+    const flaeche = (id: string) => karteVon(id).firstElementChild as HTMLElement
+    expect(flaeche('h')).toHaveAttribute('data-faellig', 'heute')
+    expect(flaeche('h')).toHaveClass('inset-shadow-[3px_0_0_0_var(--color-signal)]')
+    expect(flaeche('u')).toHaveAttribute('data-faellig', 'ueberfaellig')
+    expect(flaeche('u')).toHaveClass('inset-shadow-[3px_0_0_0_var(--color-overdue)]')
+    for (const id of ['k', 'o']) {
+      expect(flaeche(id)).not.toHaveAttribute('data-faellig')
+      expect(flaeche(id).className).not.toContain('inset-shadow')
+    }
+    expect(document.querySelectorAll('[data-faellig]')).toHaveLength(2)
+  })
+
+  it('über Mitternacht: aus „morgen fällig“ wird „heute fällig“, ohne neu zu laden', () => {
+    zeigen([karte('a', 'angeschrieben', 'Petra Probelauf', { board_followup_am: '2026-12-02' })])
+    expect(followupVon('a')).toHaveTextContent('Follow-up morgen fällig')
+    expect(document.querySelector('[data-faellig]')).toBeNull()
+    vi.setSystemTime(new Date('2026-12-02T00:00:30+01:00'))
+    // das Fenster bekommt den Fokus zurück – useHeute liest den Tag neu
+    act(() => {
+      window.dispatchEvent(new Event('focus'))
+    })
+    expect(followupVon('a')).toHaveTextContent('Follow-up heute fällig')
+    expect(karteVon('a').firstElementChild).toHaveAttribute('data-faellig', 'heute')
+    expect(screen.getByRole('button', { name: 'Heute fällig 1' })).toBeInTheDocument()
+  })
+
+  it('Popover „Follow-up“: drei große Flächen und ein Datumsfeld ab heute; „Erledigt“ nur, wenn eines eingetragen ist', () => {
+    zeigen([
+      karte('a', 'angeschrieben'),
+      karte('b', 'angeschrieben', 'Max Muster', { board_followup_am: '2026-12-08' }),
+    ])
+    keinPopover()
+    let popover = followupOeffnen('a')
+    expect(popover.getAllByRole('button').map((b) => b.textContent)).toEqual([
+      'In 3 Tagen',
+      'In 1 Woche',
+      'In 2 Wochen',
+    ])
+    for (const knopf of popover.getAllByRole('button')) expect(knopf).toHaveClass('h-11', 'w-full')
+    const datum = popover.getByLabelText('Datum')
+    expect(datum).toHaveAttribute('type', 'date')
+    expect(datum).toHaveAttribute('min', '2026-12-01')
+    expect(datum).toHaveValue('')
+    // am Telefon 16 px – iOS zoomt sonst beim Antippen hinein
+    expect(datum).toHaveClass('max-md:text-[16px]')
+    // ohne Hinweistext, ohne Tastenmarken
+    expect(document.querySelector('kbd')).toBeNull()
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    keinPopover()
+
+    popover = followupOeffnen('b')
+    expect(popover.getAllByRole('button').map((b) => b.textContent)).toEqual([
+      'In 3 Tagen',
+      'In 1 Woche',
+      'In 2 Wochen',
+      'Erledigt',
+    ])
+    expect(popover.getByLabelText('Datum')).toHaveValue('2026-12-08')
+  })
+
+  it.each([
+    ['In 3 Tagen', '2026-12-04'],
+    ['In 1 Woche', '2026-12-08'],
+    ['In 2 Wochen', '2026-12-15'],
+  ])('„%s“ trägt den %s ein und schließt das Popover', (flaeche, tag) => {
+    zeigen([karte('a', 'angeschrieben')])
+    fireEvent.click(followupOeffnen('a').getByRole('button', { name: flaeche }))
+    expect(m.followup).toHaveBeenCalledTimes(1)
+    expect(m.followup).toHaveBeenCalledWith({ id: 'a', am: tag })
+    keinPopover()
+  })
+
+  it('fällt der Tag auf Wochenende oder Feiertag, gilt der nächste Werktag', () => {
+    // Dienstag, 22.12.2026: + 3 Tage ist der 1. Weihnachtstag (Freitag) → Montag, 28.12.
+    vi.setSystemTime(new Date('2026-12-22T10:00:00+01:00'))
+    zeigen([karte('a', 'angeschrieben')])
+    fireEvent.click(followupOeffnen('a').getByRole('button', { name: 'In 3 Tagen' }))
+    expect(m.followup).toHaveBeenLastCalledWith({ id: 'a', am: '2026-12-28' })
+    // + 14 Tage ist der Dienstag, 05.01.2027 – ein Werktag bleibt, wie er ist
+    fireEvent.click(followupOeffnen('a').getByRole('button', { name: 'In 2 Wochen' }))
+    expect(m.followup).toHaveBeenLastCalledWith({ id: 'a', am: '2027-01-05' })
+  })
+
+  it('ein Datum aus dem Kalender gilt sofort und schließt das Popover; ein Tag vor heute wird nicht angenommen', () => {
+    zeigen([karte('a', 'angeschrieben')])
+    let popover = followupOeffnen('a')
+    fireEvent.change(popover.getByLabelText('Datum'), { target: { value: '2026-11-30' } })
+    expect(m.followup).not.toHaveBeenCalled()
+    expect(screen.getByRole('group', { name: 'Follow-up' })).toBeInTheDocument()
+    fireEvent.change(popover.getByLabelText('Datum'), { target: { value: '2026-12-18' } })
+    expect(m.followup).toHaveBeenCalledWith({ id: 'a', am: '2026-12-18' })
+    keinPopover()
+    // heute selbst geht
+    popover = followupOeffnen('a')
+    fireEvent.change(popover.getByLabelText('Datum'), { target: { value: '2026-12-01' } })
+    expect(m.followup).toHaveBeenLastCalledWith({ id: 'a', am: '2026-12-01' })
+  })
+
+  // Getippt entsteht das Datum Ziffer für Ziffer („1“ → der 01., dann „15“) – jeder Zwischenstand wäre sonst eine Wahl
+  describe('ein getipptes Datum', () => {
+    const tippe = (datum: HTMLElement, taste: string, wert: string) => {
+      fireEvent.keyDown(datum, { key: taste })
+      fireEvent.change(datum, { target: { value: wert } })
+    }
+
+    it('gilt mit Enter – die Zwischenstände nicht', () => {
+      zeigen([karte('a', 'angeschrieben')])
+      const datum = followupOeffnen('a').getByLabelText('Datum')
+      tippe(datum, '1', '2026-12-10')
+      tippe(datum, '5', '2026-12-15')
+      expect(m.followup).not.toHaveBeenCalled()
+      expect(screen.getByRole('group', { name: 'Follow-up' })).toBeInTheDocument()
+      fireEvent.keyDown(datum, { key: 'Enter' })
+      expect(m.followup).toHaveBeenCalledTimes(1)
+      expect(m.followup).toHaveBeenCalledWith({ id: 'a', am: '2026-12-15' })
+      keinPopover()
+    })
+
+    it('gilt auch, wenn das Popover zugeht (Klick daneben, Tab hinaus) – wie in jedem Formular', () => {
+      zeigen([karte('a', 'angeschrieben')])
+      tippe(followupOeffnen('a').getByLabelText('Datum'), '2', '2026-12-22')
+      // noch einmal auf den Follow-up-Knopf: das Popover geht zu
+      fireEvent.click(followupVon('a'))
+      keinPopover()
+      expect(m.followup).toHaveBeenCalledTimes(1)
+      expect(m.followup).toHaveBeenCalledWith({ id: 'a', am: '2026-12-22' })
+    })
+
+    it('Esc verwirft es', () => {
+      zeigen([karte('a', 'angeschrieben')])
+      const datum = followupOeffnen('a').getByLabelText('Datum')
+      tippe(datum, '2', '2026-12-22')
+      fireEvent.keyDown(datum, { key: 'Escape' })
+      keinPopover()
+      expect(m.followup).not.toHaveBeenCalled()
+    })
+
+    it('wer danach doch eine Fläche wählt, bekommt die Fläche', () => {
+      zeigen([karte('a', 'angeschrieben')])
+      const popover = followupOeffnen('a')
+      tippe(popover.getByLabelText('Datum'), '2', '2026-12-22')
+      fireEvent.click(popover.getByRole('button', { name: 'In 3 Tagen' }))
+      expect(m.followup).toHaveBeenCalledTimes(1)
+      expect(m.followup).toHaveBeenCalledWith({ id: 'a', am: '2026-12-04' })
+    })
+
+    it('ein Tag vor heute oder ein halbes Datum gilt nie: Enter lässt das Popover offen, Schließen verwirft', () => {
+      zeigen([karte('a', 'angeschrieben')])
+      const datum = followupOeffnen('a').getByLabelText('Datum')
+      tippe(datum, '2', '0002-12-22')
+      fireEvent.keyDown(datum, { key: 'Enter' })
+      expect(screen.getByRole('group', { name: 'Follow-up' })).toBeInTheDocument()
+      tippe(datum, '0', '')
+      fireEvent.click(followupVon('a'))
+      keinPopover()
+      expect(m.followup).not.toHaveBeenCalled()
+    })
+  })
+
+  it('„Erledigt“ leert das Follow-up – der Klick, nachdem die Person noch einmal angeschrieben wurde', () => {
+    zeigen([karte('a', 'angeschrieben', 'Petra Probelauf', { board_followup_am: '2026-12-01' })])
+    fireEvent.click(followupOeffnen('a').getByRole('button', { name: 'Erledigt' }))
+    expect(m.followup).toHaveBeenCalledTimes(1)
+    expect(m.followup).toHaveBeenCalledWith({ id: 'a', am: null })
+    keinPopover()
+  })
+
+  it('ein eingetragenes Follow-up lässt sich ändern; derselbe Tag noch einmal gewählt schreibt nichts', () => {
+    zeigen([karte('a', 'angeschrieben', 'Petra Probelauf', { board_followup_am: '2026-12-08' })])
+    fireEvent.click(followupOeffnen('a').getByRole('button', { name: 'In 1 Woche' }))
+    expect(m.followup).not.toHaveBeenCalled()
+    keinPopover()
+    fireEvent.click(followupOeffnen('a').getByRole('button', { name: 'In 2 Wochen' }))
+    expect(m.followup).toHaveBeenCalledWith({ id: 'a', am: '2026-12-15' })
+  })
+
+  it('auch in „Im Geschäft“ und „Verloren“ lässt sich ein Follow-up eintragen', () => {
+    zeigen([karte('i', 'im_geschaeft'), karte('v', 'verloren', 'Max Muster')])
+    fireEvent.click(followupOeffnen('i').getByRole('button', { name: 'In 2 Wochen' }))
+    expect(m.followup).toHaveBeenLastCalledWith({ id: 'i', am: '2026-12-15' })
+    fireEvent.click(followupOeffnen('v').getByRole('button', { name: 'In 3 Tagen' }))
+    expect(m.followup).toHaveBeenLastCalledWith({ id: 'v', am: '2026-12-04' })
+  })
+
+  it('der Follow-up-Knopf öffnet nicht das Lead-Blatt; der Klick auf den Namen setzt ?lead=', () => {
+    zeigen([karte('a', 'angeschrieben')])
+    fireEvent.click(followupOeffnen('a').getByRole('button', { name: 'In 3 Tagen' }))
+    expect(screen.getByTestId('ort')).toHaveTextContent('/leads')
+    expect(screen.getByTestId('ort')).not.toHaveTextContent('lead=')
+    expect(m.verschieben).not.toHaveBeenCalled()
+    fireEvent.click(within(karteVon('a')).getByRole('button', { name: 'Petra Probelauf' }))
+    expect(screen.getByTestId('ort')).toHaveTextContent('/leads?lead=a')
+  })
+
+  // Eine Wahl schließt das Popover – der zweite Klick eines Doppelklicks träfe sonst, was darunter liegt
+  it('nur der erste Klick zählt: ein Doppelklick auf eine Fläche öffnet weder ein Blatt noch LinkedIn noch ein zweites Popover', () => {
+    zeigen([karte('a', 'angeschrieben'), karte('b', 'angeschrieben', 'Max Muster')])
+    fireEvent.click(followupOeffnen('a').getByRole('button', { name: 'In 3 Tagen' }), { detail: 1 })
+    // der zweite Klick landet auf der Karte darunter: auf ihrem Namen, ihrem Link, ihrem Follow-up-Knopf
+    fireEvent.click(within(karteVon('b')).getByRole('button', { name: 'Max Muster' }), { detail: 2 })
+    expect(screen.getByTestId('ort')).not.toHaveTextContent('lead=')
+    const link = within(karteVon('b')).getByRole('link', { name: 'LinkedIn-Profil' })
+    expect(fireEvent.click(link, { detail: 2 })).toBe(false)
+    expect(fireEvent.click(link, { detail: 1 })).toBe(true)
+    fireEvent.click(followupVon('b'), { detail: 2 })
+    keinPopover()
+    expect(m.followup).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('Board: „Heute fällig“', () => {
+  const karten = [
+    karte('h', 'angeschrieben', 'Hanna Heute', { board_followup_am: '2026-12-01' }),
+    karte('u', 'gespraech', 'Uwe Ueberfaellig', { board_followup_am: '2026-11-27', owner_id: M }),
+    karte('g', 'im_geschaeft', 'Gerd Gestern', { board_followup_am: '2026-11-30', company_name: 'Muster Solar GmbH' }),
+    karte('o', 'angeschrieben', 'Olaf Offen', { board_followup_am: '2026-12-02' }),
+    karte('k', 'angeschrieben', 'Kim Keins'),
+  ]
+  const umschalter = () => screen.getByRole('button', { name: /^Heute fällig/ })
+  const sichtbar = () =>
+    Array.from(document.querySelectorAll<HTMLElement>('[data-karte]')).map((k) => k.dataset['karte'])
+
+  it('steht neben dem Zugehörigkeits-Filter; ist etwas fällig, steht die Anzahl dahinter', () => {
+    zeigen(karten)
+    expect(umschalter()).toHaveAccessibleName('Heute fällig 3')
+    expect(umschalter()).toHaveTextContent(/^Heute fällig3$/)
+    expect(umschalter()).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('group', { name: 'Zugehörigkeit' }).nextElementSibling).toBe(umschalter())
+    // so hoch wie der Filter daneben, am Telefon 44 px; die Zahl in 13 px
+    expect(umschalter()).toHaveClass('h-[34px]', 'max-md:h-11')
+    expect(within(umschalter()).getByText('3')).toHaveClass('text-[13px]')
+  })
+
+  it('ist nichts fällig, steht keine Zahl da', () => {
+    zeigen([karten[3]!, karten[4]!])
+    expect(umschalter()).toHaveAccessibleName('Heute fällig')
+    expect(umschalter()).toHaveTextContent(/^Heute fällig$/)
+  })
+
+  it('an: zeigt nur Karten, deren Follow-up heute oder früher fällig ist – in ihren Listen; aus: wieder alle', () => {
+    zeigen(karten)
+    expect(sichtbar()).toHaveLength(5)
+    fireEvent.click(umschalter())
+    expect(umschalter()).toHaveAttribute('aria-pressed', 'true')
+    expect(kartenIn('Angeschrieben').map((k) => k.dataset['karte'])).toEqual(['h'])
+    expect(kartenIn('Gespräch vereinbart').map((k) => k.dataset['karte'])).toEqual(['u'])
+    expect(kartenIn('Im Geschäft').map((k) => k.dataset['karte'])).toEqual(['g'])
+    // die Kartenzahl im Listenkopf zählt mit; eine Liste ohne Fällige heißt „Keine Treffer“, nicht „Leer“
+    expect(kopf('Angeschrieben')).toHaveTextContent(/^Angeschrieben1 Karten$/)
+    expect(within(liste('Verloren')).getByText('Keine Treffer')).toBeInTheDocument()
+    expect(screen.queryByText('Leer')).toBeNull()
+    fireEvent.click(umschalter())
+    expect(umschalter()).toHaveAttribute('aria-pressed', 'false')
+    expect(sichtbar()).toHaveLength(5)
+  })
+
+  it('gilt zusammen mit Zugehörigkeit und Suche – die Anzahl zählt, was der Umschalter dann zeigt', () => {
+    zeigen(karten)
+    fireEvent.click(umschalter())
+    fireEvent.click(within(screen.getByRole('group', { name: 'Zugehörigkeit' })).getByRole('button', { name: 'Mike' }))
+    expect(sichtbar()).toEqual(['u'])
+    expect(umschalter()).toHaveAccessibleName('Heute fällig 1')
+    fireEvent.click(within(screen.getByRole('group', { name: 'Zugehörigkeit' })).getByRole('button', { name: 'Alle' }))
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Suchen' }), { target: { value: 'solar' } })
+    expect(sichtbar()).toEqual(['g'])
+    expect(umschalter()).toHaveAccessibleName('Heute fällig 1')
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Suchen' }), { target: { value: 'kim' } })
+    expect(sichtbar()).toEqual([])
+    expect(umschalter()).toHaveAccessibleName('Heute fällig')
+    // der Umschalter bleibt an, bis er wieder gedrückt wird
+    expect(umschalter()).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('am Telefon steht die Suche in voller Breite, die zwei Filter rutschen darunter – nichts ragt aus 375 px heraus', () => {
+    zeigen(karten)
+    const zeile = screen.getByRole('searchbox', { name: 'Suchen' }).closest('header > div')!
+    expect(zeile).toHaveClass('flex-wrap', 'min-w-0', 'max-xl:w-full')
+    expect(zeile.firstElementChild).toHaveClass('max-md:w-full', 'min-w-0')
+    // der Zugehörigkeits-Filter darf schrumpfen (er scrollt dann in sich), der Umschalter bleibt ganz
+    expect(screen.getByRole('group', { name: 'Zugehörigkeit' })).toHaveClass('min-w-0', 'max-md:h-11!')
+    expect(umschalter()).toHaveClass('flex-none', 'whitespace-nowrap')
+  })
+})
+
+// Fund 36 (25.11.2026): Verschwand eine Karte nach einem Klick auf ihr, fiel der Fokus auf <body>. Seit 01.12.2026 geschieht
+// das nur noch, wenn „Heute fällig“ an ist und ein Follow-up erledigt oder verschoben wird.
+describe('Board: Fokus, wenn eine Karte nach einer Follow-up-Wahl aus der Ansicht verschwindet', () => {
+  const zeichne = (karten: BoardKarte[], onFollowup = vi.fn()) => (
     <Liste
       liste="angeschrieben"
       titel="Angeschrieben"
       karten={karten}
       members={[]}
+      heute="2026-12-01"
       onOeffnen={vi.fn()}
-      onVerschieben={onVerschieben}
+      onFollowup={onFollowup}
     />
   )
-  const a = karte('a', 'angeschrieben', 'Petra Probelauf')
-  const b = karte('b', 'angeschrieben', 'Max Muster')
-  const c = karte('c', 'angeschrieben', 'Jonas Beispiel')
-  /** Wie mit der Tastatur: der Knopf hat den Fokus und wird ausgelöst. */
-  const druecke = (id: string, name: string) => {
-    const knopf = within(karteVon(id)).getByRole('button', { name })
-    knopf.focus()
-    fireEvent.click(knopf)
-  }
+  const a = karte('a', 'angeschrieben', 'Petra Probelauf', { board_followup_am: '2026-12-01' })
+  const b = karte('b', 'angeschrieben', 'Max Muster', { board_followup_am: '2026-12-01' })
+  const c = karte('c', 'angeschrieben', 'Jonas Beispiel', { board_followup_am: '2026-11-30' })
+  const erledige = (id: string) => fireEvent.click(followupOeffnen(id).getByRole('button', { name: 'Erledigt' }))
   const nameVon = (id: string) => karteVon(id).querySelector('h3 button')
 
-  it('die nachrückende Karte bekommt den Fokus – auf ihrem Namen, nicht auf einem ihrer Knöpfe', () => {
-    const verschieben = vi.fn()
-    const { rerender } = render(zeichne([a, b, c], verschieben))
-    druecke('a', 'Hat Interesse')
-    expect(verschieben).toHaveBeenCalledWith(a, 'gespraech')
-    // die Karte liegt noch da (der Zug erscheint einen Augenblick später): der Fokus bleibt, wo er ist
-    expect(within(karteVon('a')).getByRole('button', { name: 'Hat Interesse' })).toHaveFocus()
-    rerender(zeichne([b, c], verschieben))
+  it('die nachrückende Karte bekommt den Fokus – auf ihrem Namen, nicht auf ihrem Follow-up-Knopf', () => {
+    const onFollowup = vi.fn()
+    const { rerender } = render(zeichne([a, b, c], onFollowup))
+    erledige('a')
+    expect(onFollowup).toHaveBeenCalledWith(a, null)
+    rerender(zeichne([b, c], onFollowup))
     expect(nameVon('b')).toHaveFocus()
     expect(nameVon('b')).toHaveTextContent('Max Muster')
   })
 
   it('war es die letzte Karte der Liste, bekommt die Karte davor den Fokus', () => {
     const { rerender } = render(zeichne([a, b, c]))
-    druecke('c', 'Kein Interesse')
+    erledige('c')
     rerender(zeichne([a, b]))
     expect(nameVon('b')).toHaveFocus()
   })
 
   it('ist die Liste danach leer, bekommt ihr Titel den Fokus', () => {
     const { rerender } = render(zeichne([a]))
-    druecke('a', 'Hat Interesse')
+    erledige('a')
     rerender(zeichne([]))
     expect(screen.getByRole('heading', { level: 2, name: 'Angeschrieben' })).toHaveFocus()
-  })
-
-  it('jenseits der ersten 50: die Karte, die in die Ansicht nachrückt, bekommt den Fokus', () => {
-    const viele = Array.from({ length: 52 }, (_, i) => karte(`k${i}`, 'angeschrieben', `Test Person ${i}`))
-    const { rerender } = render(zeichne(viele))
-    druecke('k49', 'Hat Interesse')
-    rerender(zeichne(viele.filter((k) => k.id !== 'k49')))
-    expect(nameVon('k50')).toHaveFocus()
-  })
-
-  it('lag der Fokus nicht auf der Karte (Mausklick in Safari, Ziehen), wird er nicht versetzt', () => {
-    const { rerender } = render(zeichne([a, b]))
-    fireEvent.click(within(karteVon('a')).getByRole('button', { name: 'Hat Interesse' }))
-    rerender(zeichne([b]))
-    expect(document.body).toHaveFocus()
   })
 
   it('hat inzwischen etwas anderes den Fokus, bleibt er dort', () => {
@@ -399,7 +798,7 @@ describe('Board: Fokus nach einem Zug per Knopf', () => {
         {zeichne([a, b])}
       </>,
     )
-    druecke('a', 'Hat Interesse')
+    erledige('a')
     screen.getByLabelText('Suchen').focus()
     rerender(
       <>
@@ -410,12 +809,17 @@ describe('Board: Fokus nach einem Zug per Knopf', () => {
     expect(screen.getByLabelText('Suchen')).toHaveFocus()
   })
 
-  it('scheitert der Zug und die Karte bleibt, wird später kein Fokus gestohlen', () => {
+  it('bleibt die Karte stehen (kein Filter), wird kein Fokus versetzt – auch nicht, wenn sie später aus anderem Grund geht', () => {
     const { rerender } = render(zeichne([a, b]))
-    druecke('a', 'Hat Interesse')
-    // neu gezeichnet, die Karte ist noch da (Zug zurückgerollt)
-    rerender(zeichne([a, b]))
-    expect(within(karteVon('a')).getByRole('button', { name: 'Hat Interesse' })).toHaveFocus()
+    erledige('a')
+    const ohne = { ...a, board_followup_am: null }
+    rerender(zeichne([ohne, b]))
+    expect(nameVon('b')).not.toHaveFocus()
+    // später zieht jemand die Karte in eine andere Liste: mit der Wahl von vorhin hat das nichts mehr zu tun
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    rerender(zeichne([b]))
+    expect(nameVon('b')).not.toHaveFocus()
+    expect(document.body).toHaveFocus()
   })
 })
 
@@ -437,63 +841,6 @@ describe('Board: Karte öffnen und die Zurück-Taste', () => {
     fireEvent.click(within(karteVon('a')).getByRole('button', { name: 'Petra Probelauf' }))
     expect(screen.getByTestId('ort')).toHaveTextContent('/leads?lead=a')
     expect(screen.getByTestId('verlauf')).toHaveTextContent(/^REPLACE$/)
-  })
-})
-
-describe('Board: Ziehen', () => {
-  // jsdom kennt kein Layout: die Listen bekommen feste Rechtecke nebeneinander, die Karte liegt in ihrer Liste
-  const breite = 250
-  const spalte: Record<string, number> = { angeschrieben: 0, gespraech: 1, im_geschaeft: 2, verloren: 3 }
-  const rechteck = (x: number, y: number, w: number, h: number) =>
-    ({ x, y, width: w, height: h, left: x, top: y, right: x + w, bottom: y + h, toJSON: () => ({}) }) as DOMRect
-
-  beforeEach(() => {
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-      const l = this.closest('[data-liste]')?.getAttribute('data-liste')
-      if (!l) return rechteck(0, 0, 0, 0)
-      const x = (spalte[l] ?? 0) * (breite + 10)
-      return this.matches('[data-liste]') ? rechteck(x, 0, breite, 600) : rechteck(x + 10, 50, breite - 20, 150)
-    })
-  })
-  afterEach(() => vi.restoreAllMocks())
-
-  const zeiger = { pointerId: 1, isPrimary: true, button: 0, pointerType: 'mouse' }
-
-  it('Karte mit der Maus in eine andere Liste ziehen verschiebt sie – mit demselben Rückgängig', async () => {
-    zeigen([karte('a', 'angeschrieben')])
-    const griff = within(karteVon('a')).getByRole('button', { name: 'Petra Probelauf' })
-    fireEvent.pointerDown(griff, { ...zeiger, clientX: 50, clientY: 100 })
-    await act(async () => {
-      fireEvent.pointerMove(document, { ...zeiger, clientX: 300, clientY: 110 })
-    })
-    await act(async () => {
-      fireEvent.pointerMove(document, { ...zeiger, clientX: 800, clientY: 120 })
-    })
-    await act(async () => {
-      fireEvent.pointerUp(document, { ...zeiger, clientX: 800, clientY: 120 })
-    })
-    expect(m.verschieben).toHaveBeenCalledWith({ id: 'a', liste: 'verloren' })
-    await waitFor(() => expect(m.toastUndo).toHaveBeenCalledTimes(1))
-    // das Ziehen war kein Klick: das Lead-Blatt bleibt zu
-    expect(screen.getByTestId('ort')).not.toHaveTextContent('lead=')
-    // dnd-kit schluckt nach dem Loslassen 50 ms lang Klicks (damit das Ablegen kein Klick wird) – abwarten, sonst trifft es den nächsten Test
-    await new Promise((fertig) => setTimeout(fertig, 80))
-  })
-
-  it('Ziehen an einem Knopf der Karte startet nicht', async () => {
-    zeigen([karte('a', 'angeschrieben')])
-    fireEvent.pointerDown(within(karteVon('a')).getByRole('button', { name: 'Hat Interesse' }), {
-      ...zeiger,
-      clientX: 50,
-      clientY: 100,
-    })
-    await act(async () => {
-      fireEvent.pointerMove(document, { ...zeiger, clientX: 800, clientY: 120 })
-    })
-    await act(async () => {
-      fireEvent.pointerUp(document, { ...zeiger, clientX: 800, clientY: 120 })
-    })
-    expect(m.verschieben).not.toHaveBeenCalled()
   })
 })
 
@@ -572,8 +919,9 @@ describe('Board: Suche, Filter, lange Listen', () => {
         karten={karten}
         members={[]}
         hervorgehoben={hervorgehoben}
+        heute="2026-12-01"
         onOeffnen={vi.fn()}
-        onVerschieben={vi.fn()}
+        onFollowup={vi.fn()}
       />
     )
     const { rerender } = render(zeichne(null))
@@ -696,6 +1044,112 @@ describe('Board: Lead hinzufügen', () => {
       window.localStorage.setItem('crm:board:leitfaden', 'lf-alt')
       zeigen([])
       expect(wahl(oeffnen()).value).toBe('lf-b')
+    })
+  })
+
+  // 01.12.2026: beim Anlegen gleich sagen, wann die Person noch einmal angeschrieben wird
+  describe('Follow-up', () => {
+    const wahl = (d: ReturnType<typeof oeffnen>) => d.getByRole('group', { name: 'Follow-up' })
+    const gewaehlt = (d: ReturnType<typeof oeffnen>) =>
+      within(wahl(d))
+        .getAllByRole('button')
+        .filter((b) => b.getAttribute('aria-pressed') === 'true')
+        .map((b) => b.textContent)
+    const hinzufuegen = async (d: ReturnType<typeof oeffnen>, vor: string, nach: string) => {
+      ausfuellen(d, vor, nach)
+      fireEvent.click(d.getByRole('button', { name: 'Hinzufügen' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    }
+    beforeEach(() => {
+      m.anlegen.mockResolvedValue({ status: 'neu', lead_id: 'x', liste: 'angeschrieben', owner_id: V })
+    })
+
+    it('Auswahl „Keins · In 3 Tagen · In 1 Woche · In 2 Wochen“ mit großen Flächen; ohne Merken ist „Keins“ gewählt und es geht keins mit', async () => {
+      zeigen([])
+      const d = oeffnen()
+      expect(
+        within(wahl(d))
+          .getAllByRole('button')
+          .map((b) => b.textContent),
+      ).toEqual(['Keins', 'In 3 Tagen', 'In 1 Woche', 'In 2 Wochen'])
+      expect(gewaehlt(d)).toEqual(['Keins'])
+      expect(wahl(d)).toHaveClass('h-11!', 'w-full')
+      await hinzufuegen(d, 'Petra', 'Probelauf')
+      expect(m.anlegen.mock.calls[0]?.[0].followupAm).toBeUndefined()
+      expect(window.localStorage.getItem('crm:board:followup')).toBeNull()
+    })
+
+    it.each([
+      ['In 3 Tagen', '2026-12-04'],
+      ['In 1 Woche', '2026-12-08'],
+      ['In 2 Wochen', '2026-12-15'],
+    ])('„%s“ geht als Datum %s an useKarteAnlegen', async (name, tag) => {
+      zeigen([])
+      const d = oeffnen()
+      fireEvent.click(within(wahl(d)).getByRole('button', { name }))
+      expect(gewaehlt(d)).toEqual([name])
+      await hinzufuegen(d, 'Petra', 'Probelauf')
+      expect(m.anlegen).toHaveBeenCalledWith(expect.objectContaining({ vorname: 'Petra', followupAm: tag }))
+    })
+
+    it('merkt sich die letzte Wahl: beim nächsten Anlegen ist sie vorgewählt – der Tag zählt dann ab dem neuen Heute', async () => {
+      zeigen([])
+      let d = oeffnen()
+      fireEvent.click(within(wahl(d)).getByRole('button', { name: 'In 1 Woche' }))
+      await hinzufuegen(d, 'Petra', 'Probelauf')
+      expect(window.localStorage.getItem('crm:board:followup')).toBe('7')
+      // am nächsten Morgen (Mittwoch, 02.12.)
+      vi.setSystemTime(new Date('2026-12-02T08:00:00+01:00'))
+      act(() => {
+        window.dispatchEvent(new Event('focus'))
+      })
+      d = oeffnen()
+      expect(gewaehlt(d)).toEqual(['In 1 Woche'])
+      await hinzufuegen(d, 'Otto', 'Ohnelink')
+      expect(m.anlegen).toHaveBeenLastCalledWith(expect.objectContaining({ vorname: 'Otto', followupAm: '2026-12-09' }))
+    })
+
+    it('„Keins“ bewusst gewählt: es geht keines mit, und gemerkt ist danach auch keines', async () => {
+      window.localStorage.setItem('crm:board:followup', '14')
+      zeigen([])
+      const d = oeffnen()
+      expect(gewaehlt(d)).toEqual(['In 2 Wochen'])
+      fireEvent.click(within(wahl(d)).getByRole('button', { name: 'Keins' }))
+      await hinzufuegen(d, 'Petra', 'Probelauf')
+      expect(m.anlegen.mock.calls[0]?.[0].followupAm).toBeUndefined()
+      expect(window.localStorage.getItem('crm:board:followup')).toBeNull()
+    })
+
+    it('abgebrochen: die Wahl im Dialog wird nicht gemerkt', () => {
+      zeigen([])
+      let d = oeffnen()
+      fireEvent.click(within(wahl(d)).getByRole('button', { name: 'In 2 Wochen' }))
+      fireEvent.click(d.getByRole('button', { name: 'Abbrechen' }))
+      d = oeffnen()
+      expect(gewaehlt(d)).toEqual(['Keins'])
+      expect(window.localStorage.getItem('crm:board:followup')).toBeNull()
+    })
+
+    it('ist „Heute fällig“ an, geht es nach dem Anlegen aus – die neue Karte ist nie schon fällig und soll zu sehen sein', async () => {
+      m.anlegen.mockResolvedValue({ status: 'neu', lead_id: 'neu', liste: 'angeschrieben', owner_id: V })
+      zeigen([
+        karte('neu', 'angeschrieben', 'Petra Probelauf', { board_followup_am: '2026-12-04' }),
+        karte('h', 'angeschrieben', 'Hanna Heute', { board_followup_am: '2026-12-01' }),
+      ])
+      fireEvent.click(screen.getByRole('button', { name: 'Heute fällig 1' }))
+      expect(karteVon('neu')).toBeNull()
+      await hinzufuegen(oeffnen(), 'Petra', 'Probelauf')
+      expect(screen.getByRole('button', { name: 'Heute fällig 1' })).toHaveAttribute('aria-pressed', 'false')
+      expect(karteVon('neu')).toHaveAttribute('data-hervorgehoben')
+    })
+
+    it('„schon da“ mit fälligem Follow-up: „Heute fällig“ bleibt an, die Karte steht ja dort', async () => {
+      m.anlegen.mockResolvedValue({ status: 'schon_da', lead_id: 'h', liste: 'angeschrieben', owner_id: V })
+      zeigen([karte('h', 'angeschrieben', 'Hanna Heute', { board_followup_am: '2026-12-01' })])
+      fireEvent.click(screen.getByRole('button', { name: 'Heute fällig 1' }))
+      await hinzufuegen(oeffnen(), 'Hanna', 'Heute')
+      expect(screen.getByRole('button', { name: 'Heute fällig 1' })).toHaveAttribute('aria-pressed', 'true')
+      expect(karteVon('h')).toHaveAttribute('data-hervorgehoben')
     })
   })
 

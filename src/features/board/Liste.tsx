@@ -1,13 +1,15 @@
 // Eine Liste des Boards (25.11.2026): hellgraue, abgerundete Fläche mit Titel und Kartenzahl, die Karten untereinander.
 // Die Liste ist das Ablageziel beim Ziehen. Lange Listen zeigen zunächst 50 Karten, darunter leise „Weitere anzeigen“.
-// Verlässt eine Karte die Liste über ihren Knopf, bleibt der Fokus in der Liste: auf der nachrückenden Karte, sonst der
-// davor, in der leeren Liste auf dem Titel – nicht auf <body>, von wo Tab wieder am Seitenanfang begänne.
+// Verschwindet eine Karte nach einer Follow-up-Wahl aus der Ansicht („Heute fällig“ ist an, das Follow-up ist erledigt), bleibt
+// der Fokus in der Liste: auf der nachrückenden Karte, sonst der davor, in der leeren Liste auf dem Titel – nicht auf <body>,
+// von wo Tab wieder am Seitenanfang begänne.
 import { useDroppable } from '@dnd-kit/core'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/Button'
 import { cn } from '@/components/ui/cn'
 import { Skeleton } from '@/components/ui/Skeleton'
 import type { BoardKarte } from '@/data/board'
+import type { Tag } from '@/lib/zeit'
 import type { Member } from '@/types/domain'
 import { Karte } from './Karte'
 import { kartenKnoten, nameAufKarte } from './kartenKnoten'
@@ -22,11 +24,13 @@ type ListeProps = {
   laedt?: boolean
   /** Laden gescheitert und nichts da: die Liste bleibt leer, ohne „Leer“ zu behaupten (die Fehlerzeile steht über dem Board). */
   fehler?: boolean
-  /** Suche oder Personen-Filter aktiv: eine leere Liste heißt dann „Keine Treffer“ statt „Leer“. */
+  /** Suche, Personen-Filter oder „Heute fällig“ aktiv: eine leere Liste heißt dann „Keine Treffer“ statt „Leer“. */
   gefiltert?: boolean
   hervorgehoben?: string | null
+  /** Heutiger Berliner Kalendertag – daran misst sich das Follow-up der Karten. */
+  heute: Tag
   onOeffnen: (id: string) => void
-  onVerschieben: (karte: BoardKarte, ziel: BoardListe) => void
+  onFollowup: (karte: BoardKarte, am: Tag | null) => void
 }
 
 export function Liste({
@@ -38,8 +42,9 @@ export function Liste({
   fehler,
   gefiltert,
   hervorgehoben,
+  heute,
   onOeffnen,
-  onVerschieben,
+  onFollowup,
 }: ListeProps) {
   const { setNodeRef, isOver } = useDroppable({ id: liste })
   const titelId = useId()
@@ -53,25 +58,22 @@ export function Liste({
 
   const bereich = useRef<HTMLElement | null>(null)
   const kopf = useRef<HTMLHeadingElement | null>(null)
-  // Gemerkt beim Druck auf einen Karten-Knopf: welche Karte geht und welche den Fokus erbt (`null` = keine mehr da)
-  const fokusNachZug = useRef<{ weg: string; erbe: string | null } | null>(null)
-  const verschieben = (karte: BoardKarte, ziel: BoardListe) => {
-    // Nur wenn der Fokus auf dieser Karte liegt (Tastatur; in Chrome auch nach einem Mausklick) – sonst ist nichts zu retten
-    if (kartenKnoten(karte.id, bereich.current)?.contains(document.activeElement)) {
-      const i = karten.findIndex((k) => k.id === karte.id)
-      fokusNachZug.current = { weg: karte.id, erbe: (karten[i + 1] ?? karten[i - 1])?.id ?? null }
-    }
-    onVerschieben(karte, ziel)
+  // Gemerkt bei einer Follow-up-Wahl: welche Karte es war und welche den Fokus erbt, falls sie verschwindet (`null` = keine mehr da)
+  const fokusNachWahl = useRef<{ weg: string; erbe: string | null } | null>(null)
+  const followup = (karte: BoardKarte, am: Tag | null) => {
+    const i = karten.findIndex((k) => k.id === karte.id)
+    fokusNachWahl.current = { weg: karte.id, erbe: (karten[i + 1] ?? karten[i - 1])?.id ?? null }
+    onFollowup(karte, am)
   }
   useLayoutEffect(() => {
-    const f = fokusNachZug.current
-    // erst wenn die Karte die Liste verlassen hat (der Zug erscheint einen Augenblick nach dem Klick)
+    // Die erste Änderung der Liste nach der Wahl entscheidet: Ist die Karte noch da, ist nichts zu retten (das Popover gibt
+    // den Fokus selbst an ihren Follow-up-Knopf zurück) – und ein späteres Verschwinden hat mit der Wahl nichts mehr zu tun.
+    const f = fokusNachWahl.current
+    fokusNachWahl.current = null
     if (!f || karten.some((k) => k.id === f.weg)) return
-    fokusNachZug.current = null
     // hat inzwischen etwas anderes den Fokus, bleibt er dort
     if (document.activeElement && document.activeElement !== document.body) return
-    // Ziel ist der Name der Karte (öffnet das Blatt), nie ihr grüner oder roter Knopf: eine gehaltene Eingabetaste würde
-    // sonst Karte um Karte verschieben
+    // Ziel ist der Name der Karte (öffnet das Blatt), nicht ihr Follow-up-Knopf
     ;(nameAufKarte(kartenKnoten(f.erbe, bereich.current)) ?? kopf.current)?.focus()
   }, [karten])
   // „Weitere anzeigen“ verschwindet mit dem letzten Nachlegen – der Fokus fiele auf <body>. Er geht auf die erste Karte, die
@@ -133,12 +135,11 @@ export function Liste({
         ) : (
           // Die Liste ist so hoch wie ihr Inhalt; erst wenn sie die Board-Höhe erreicht (max-h-full), schrumpft dieser Bereich und scrollt.
           // Innenabstand 2 px: der feine Rand der Karten (shadow-card) würde am Scrollbereich sonst abgeschnitten.
-          // Rollbalken: Wo er Platz braucht (Windows, Mac mit Maus), nahm er den Karten 15 px – die zwei Knöpfe passten dann
-          // nicht mehr nebeneinander, und lange Listen sahen anders aus als kurze. Deshalb reicht der Scrollbereich rechts bis
-          // an den Listenrand (-mr-2), der schmale Balken liegt im Randstreifen und ist in jeder Liste eingeplant (stable).
-          // Die Karten sind so breit wie die Liste innen (100cqw), höchstens bis 2 px vor den Balken. Der Randstreifen ist
-          // 8 px breit, der schmale Balken in Chrome 11 px: die Karte gibt dann noch 5 px ab – dafür ist die Knopfreihe
-          // bemessen (Karte.tsx).
+          // Rollbalken: Wo er Platz braucht (Windows, Mac mit Maus), nahm er den Karten 15 px, und lange Listen sahen anders
+          // aus als kurze. Deshalb reicht der Scrollbereich rechts bis an den Listenrand (-mr-2), der schmale Balken liegt im
+          // Randstreifen und ist in jeder Liste eingeplant (stable). Die Karten sind so breit wie die Liste innen (100cqw),
+          // höchstens bis 2 px vor den Balken. Der Randstreifen ist 8 px breit, der schmale Balken in Chrome 11 px: die Karte
+          // gibt dann noch 5 px ab.
           <ul className="-mr-2 -ml-0.5 grid min-h-0 [scrollbar-width:thin] [scrollbar-gutter:stable] grid-cols-1 content-start gap-2 overflow-y-auto overscroll-y-contain py-0.5 pl-0.5 [&>li]:w-[min(100cqw,100%_-_2px)]">
             {sichtbar.map((k) => (
               <Karte
@@ -146,8 +147,9 @@ export function Liste({
                 karte={k}
                 member={k.owner_id ? members?.find((m) => m.id === k.owner_id) : null}
                 hervorgehoben={k.id === hervorgehoben}
+                heute={heute}
                 onOeffnen={onOeffnen}
-                onVerschieben={verschieben}
+                onFollowup={followup}
               />
             ))}
             {rest > 0 ? (
