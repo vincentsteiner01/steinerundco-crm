@@ -3,6 +3,8 @@
 // (neu · übernommen · schon da · Fehler), Klick auf die Karte setzt ?lead= als neuen Verlaufseintrag.
 // 01.12.2026: keine Knöpfe „Hat Interesse“/„Kein Interesse“/„Im Geschäft“ mehr auf den Karten; dafür die Follow-up-Zeile mit
 // Popover (setzen, ändern, „Erledigt“), die farbige Kante bei fälligen Karten und der Umschalter „Heute fällig“ mit Anzahl.
+// 03.12.2026: fünfte Liste „Wiedervorlage“ (Zug dorthin, „Rückgängig“ mit altem Follow-up, „In 3 Monaten“), Karten nach
+// Fälligkeit sortiert, „Angeschrieben am“ bei „Lead hinzufügen“.
 // Die Uhr steht auf Dienstag, 01.12.2026. Nur erfundene Namen. Die Daten-Schicht selbst prüft daten.test.tsx.
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate, useNavigationType } from 'react-router'
@@ -91,23 +93,25 @@ function Ort() {
   )
 }
 
+const baum = (start = '/leads') => (
+  <MemoryRouter initialEntries={[start]}>
+    <Routes>
+      <Route
+        path="/leads"
+        element={
+          <>
+            <BoardSeite />
+            <Ort />
+          </>
+        }
+      />
+    </Routes>
+  </MemoryRouter>
+)
+
 function zeigen(karten: BoardKarte[] = [], start = '/leads') {
   m.karten = karten
-  return render(
-    <MemoryRouter initialEntries={[start]}>
-      <Routes>
-        <Route
-          path="/leads"
-          element={
-            <>
-              <BoardSeite />
-              <Ort />
-            </>
-          }
-        />
-      </Routes>
-    </MemoryRouter>,
-  )
+  return render(baum(start))
 }
 
 const liste = (titel: string) => screen.getByRole('region', { name: titel })
@@ -126,7 +130,13 @@ const keinPopover = () => expect(screen.queryByRole('group', { name: 'Follow-up'
 
 // jsdom kennt kein Layout: fürs Ziehen bekommen die Listen feste Rechtecke nebeneinander, die Karte liegt in ihrer Liste
 const BREITE = 250
-const SPALTE: Record<string, number> = { angeschrieben: 0, gespraech: 1, im_geschaeft: 2, verloren: 3 }
+const SPALTE: Record<string, number> = {
+  angeschrieben: 0,
+  gespraech: 1,
+  im_geschaeft: 2,
+  wiedervorlage: 3,
+  verloren: 4,
+}
 const rechteck = (x: number, y: number, w: number, h: number) =>
   ({ x, y, width: w, height: h, left: x, top: y, right: x + w, bottom: y + h, toJSON: () => ({}) }) as DOMRect
 function layoutFuersZiehen() {
@@ -177,32 +187,45 @@ afterEach(() => {
 })
 
 describe('Board: Listen und Karten', () => {
-  it('vier Listen mit Titel und Kartenzahl, Karten in ihrer Liste und in der gelieferten Reihenfolge', () => {
+  it('fünf Listen mit Titel und Kartenzahl, Karten in ihrer Liste – ohne Follow-up in der gelieferten Reihenfolge', () => {
     zeigen([
       karte('neu', 'angeschrieben', 'Petra Probelauf'),
       karte('alt', 'angeschrieben', 'Max Muster'),
       karte('g', 'gespraech', 'Jana Kurz'),
+      karte('w', 'wiedervorlage', 'Jonas Schablone', { board_followup_am: '2027-03-01' }),
     ])
     expect(screen.getByRole('heading', { level: 1, name: 'Leads' })).toBeInTheDocument()
+    // „Wiedervorlage“ steht zwischen „Im Geschäft“ und „Verloren“
     expect(screen.getAllByRole('region').map((r) => within(r).getByRole('heading', { level: 2 }).textContent)).toEqual([
       'Angeschrieben',
       'Gespräch vereinbart',
       'Im Geschäft',
+      'Wiedervorlage',
       'Verloren',
+    ])
+    expect(Array.from(document.querySelectorAll<HTMLElement>('[data-liste]')).map((l) => l.dataset['liste'])).toEqual([
+      'angeschrieben',
+      'gespraech',
+      'im_geschaeft',
+      'wiedervorlage',
+      'verloren',
     ])
     expect(kartenIn('Angeschrieben').map((k) => k.dataset['karte'])).toEqual(['neu', 'alt'])
     expect(kopf('Angeschrieben')).toHaveTextContent(/^Angeschrieben2 Karten$/)
     expect(kartenIn('Gespräch vereinbart')).toHaveLength(1)
     expect(kopf('Gespräch vereinbart')).toHaveTextContent(/^Gespräch vereinbart1 Karten$/)
     expect(kopf('Im Geschäft')).toHaveTextContent(/^Im Geschäft0 Karten$/)
+    expect(kartenIn('Wiedervorlage').map((k) => k.dataset['karte'])).toEqual(['w'])
+    expect(kopf('Wiedervorlage')).toHaveTextContent(/^Wiedervorlage1 Karten$/)
+    expect(followupVon('w')).toHaveTextContent('Follow-up am 01.03.')
     // leere Liste: ruhige Leerfläche statt Karten
     expect(within(liste('Im Geschäft')).getByText('Leer')).toBeInTheDocument()
     expect(within(liste('Verloren')).getByText('Leer')).toBeInTheDocument()
   })
 
-  it('das Board startet leer: vier Leerflächen und der Knopf „Lead hinzufügen“', () => {
+  it('das Board startet leer: fünf Leerflächen und der Knopf „Lead hinzufügen“', () => {
     zeigen([])
-    expect(screen.getAllByText('Leer')).toHaveLength(4)
+    expect(screen.getAllByText('Leer')).toHaveLength(5)
     expect(screen.getByRole('button', { name: 'Lead hinzufügen' })).toBeInTheDocument()
   })
 
@@ -210,7 +233,36 @@ describe('Board: Listen und Karten', () => {
     m.laedt = true
     zeigen([])
     expect(screen.queryByText('Leer')).toBeNull()
-    expect(screen.getAllByRole('region')).toHaveLength(4)
+    expect(screen.getAllByRole('region')).toHaveLength(5)
+  })
+
+  // jsdom rechnet kein Layout: geprüft wird die Bauart. Gemessen im Browser: 218 px je Liste bei 1440, 187 px bei 1280.
+  it('ab 1280 px stehen die fünf Listen im Raster, darunter als Reihe, die in sich quer scrollt – nie die ganze Seite', () => {
+    zeigen([karte('a', 'angeschrieben')])
+    const board = document.querySelector('[data-liste]')!.parentElement!
+    expect(board).toHaveClass('flex', 'overflow-x-auto', 'xl:grid', 'xl:grid-cols-5', 'xl:overflow-visible')
+    expect(board.className).not.toContain('grid-cols-4')
+    expect(board.children).toHaveLength(5)
+    // im Raster teilen sich die Listen die Breite und dürfen schmaler werden; in der Reihe sind sie fest breit
+    for (const l of Array.from(board.children))
+      expect(l).toHaveClass('xl:w-auto', 'xl:min-w-0', 'shrink-0', 'md:w-[272px]')
+    // lange Namen brechen um: zwei Zeilen, in schmalen Listen (unter 200 px innen) drei – erst danach endet der Name mit „…“
+    const name = within(karteVon('a')).getByRole('button', { name: 'Petra Probelauf' }).firstElementChild
+    expect(name).toHaveClass('line-clamp-2', '@max-[200px]:line-clamp-3', '[overflow-wrap:anywhere]')
+    expect(liste('Angeschrieben')).toHaveClass('@container')
+  })
+
+  it('Listenkopf: ein langer Titel bricht um, statt abgeschnitten zu werden – die Zahl bleibt am letzten Wort', () => {
+    zeigen([karte('g', 'gespraech', 'Jana Kurz')])
+    const titel = screen.getByRole('heading', { level: 2, name: 'Gespräch vereinbart' })
+    expect(titel.className).not.toMatch(/truncate|whitespace-nowrap|overflow-hidden/)
+    // Titel und Zahl fließen als eine Zeile Text: zwischen beiden steht nichts, woran die Zeile brechen könnte
+    expect(titel).toHaveClass('inline')
+    expect(titel.nextSibling).toBe(titel.nextElementSibling)
+    expect(titel.nextElementSibling).toHaveTextContent(/^1 Karten$/)
+    expect(titel.parentElement).toHaveClass('min-w-0', '[overflow-wrap:anywhere]')
+    // der Kopf wächst nur, wenn zwei Zeilen nicht reichen
+    expect(kopf('Gespräch vereinbart')).toHaveClass('min-h-10')
   })
 
   it('Laden gescheitert: Fehlerzeile mit „Erneut versuchen“, keine Liste behauptet „Leer“', () => {
@@ -247,11 +299,17 @@ describe('Board: Listen und Karten', () => {
   })
 
   it('in keiner Liste gibt es noch „Hat Interesse“, „Kein Interesse“ oder „Im Geschäft“ als Knopf – jede Karte hat Name und Follow-up', () => {
-    zeigen([karte('a', 'angeschrieben'), karte('g', 'gespraech'), karte('i', 'im_geschaeft'), karte('v', 'verloren')])
-    for (const name of ['Hat Interesse', 'Kein Interesse', 'Im Geschäft'])
+    zeigen([
+      karte('a', 'angeschrieben'),
+      karte('g', 'gespraech'),
+      karte('i', 'im_geschaeft'),
+      karte('w', 'wiedervorlage'),
+      karte('v', 'verloren'),
+    ])
+    for (const name of ['Hat Interesse', 'Kein Interesse', 'Im Geschäft', 'Wiedervorlage'])
       expect(screen.queryByRole('button', { name }), name).toBeNull()
     expect(document.querySelector('.bg-done, .bg-danger')).toBeNull()
-    for (const id of ['a', 'g', 'i', 'v'])
+    for (const id of ['a', 'g', 'i', 'w', 'v'])
       expect(
         within(karteVon(id))
           .getAllByRole('button')
@@ -348,6 +406,112 @@ describe('Board: Verschieben durch Ziehen, mit Rückgängig', () => {
       await zurueck()
     })
     expect(m.verschieben).toHaveBeenLastCalledWith({ id: 'a', liste: 'angeschrieben', seit: SEIT })
+  })
+
+  // 03.12.2026 (Mike: „Für diejenigen, die einfach nicht geantwortet haben und denen wir Monate später nochmal schreiben können“)
+  describe('nach „Wiedervorlage“', () => {
+    /** Der Server antwortet mit der Karte in ihrer neuen Liste – in „Wiedervorlage“ mit dem Tag in drei Monaten. */
+    const serverAntwortet = (karten: BoardKarte[], inDreiMonaten = '2027-03-01') =>
+      m.verschieben.mockImplementation(
+        async ({ id, liste, followupAm }: { id: string; liste: BoardListe | null; followupAm?: string | null }) => {
+          const k = karten.find((x) => x.id === id)
+          if (!k || !liste) return null
+          const followup =
+            followupAm !== undefined
+              ? followupAm
+              : liste === 'wiedervorlage' && (k.board_followup_am ?? '') < inDreiMonaten
+                ? inDreiMonaten
+                : k.board_followup_am
+          return { ...k, board_liste: liste, board_followup_am: followup }
+        },
+      )
+    const rueckgaengig = async () => {
+      await waitFor(() => expect(m.toastUndo).toHaveBeenCalledTimes(1))
+      const [text, zurueck] = m.toastUndo.mock.calls[0] as [string, () => Promise<void>]
+      await act(async () => {
+        await zurueck()
+      })
+      return text
+    }
+
+    it('ziehen schreibt nur die Liste – den Tag in drei Monaten setzt der Server; der Toast nennt die Liste', async () => {
+      const karten = [karte('a', 'angeschrieben', 'Petra Probelauf', { board_followup_am: '2026-12-08' })]
+      serverAntwortet(karten)
+      zeigen(karten)
+      await ziehe('a', 'wiedervorlage')
+      expect(m.verschieben).toHaveBeenCalledTimes(1)
+      expect(m.verschieben).toHaveBeenCalledWith({ id: 'a', liste: 'wiedervorlage' })
+      await waitFor(() => expect(m.toastUndo).toHaveBeenCalledTimes(1))
+      expect(m.toastUndo.mock.calls[0]![0]).toBe('Jetzt in „Wiedervorlage“.')
+    })
+
+    it('Rückgängig stellt Liste, board_seit und das Follow-up von vorher wieder her', async () => {
+      const karten = [karte('a', 'gespraech', 'Petra Probelauf', { board_followup_am: '2026-12-08' })]
+      serverAntwortet(karten)
+      zeigen(karten)
+      await ziehe('a', 'wiedervorlage')
+      expect(await rueckgaengig()).toBe('Jetzt in „Wiedervorlage“.')
+      expect(m.verschieben).toHaveBeenLastCalledWith({
+        id: 'a',
+        liste: 'gespraech',
+        seit: SEIT,
+        followupAm: '2026-12-08',
+      })
+    })
+
+    it('hatte die Karte kein Follow-up, leert Rückgängig den Tag wieder, den der Server gesetzt hat', async () => {
+      const karten = [karte('a', 'angeschrieben')]
+      serverAntwortet(karten)
+      zeigen(karten)
+      await ziehe('a', 'wiedervorlage')
+      await rueckgaengig()
+      expect(m.verschieben).toHaveBeenLastCalledWith({ id: 'a', liste: 'angeschrieben', seit: SEIT, followupAm: null })
+    })
+
+    it('stand schon ein späteres Follow-up da, hat der Zug nichts verändert – Rückgängig fasst es nicht an', async () => {
+      const karten = [karte('a', 'angeschrieben', 'Petra Probelauf', { board_followup_am: '2027-06-01' })]
+      serverAntwortet(karten)
+      zeigen(karten)
+      await ziehe('a', 'wiedervorlage')
+      await rueckgaengig()
+      expect(m.verschieben).toHaveBeenLastCalledWith({ id: 'a', liste: 'angeschrieben', seit: SEIT })
+      expect(m.verschieben.mock.calls.at(-1)![0]).not.toHaveProperty('followupAm')
+    })
+
+    // Zurück in die Liste setzte der Server sonst einen neuen Tag in drei Monaten – der selbst gewählte wäre weg
+    it('aus „Wiedervorlage“ herausgezogen: Rückgängig gibt das Follow-up von vorher immer mit – auch „keines“', async () => {
+      const karten = [
+        karte('a', 'wiedervorlage', 'Petra Probelauf', { board_followup_am: '2027-01-15' }),
+        karte('b', 'wiedervorlage', 'Max Muster'),
+      ]
+      serverAntwortet(karten)
+      zeigen(karten)
+      await ziehe('a', 'gespraech')
+      expect(m.verschieben).toHaveBeenLastCalledWith({ id: 'a', liste: 'gespraech' })
+      await rueckgaengig()
+      expect(m.verschieben).toHaveBeenLastCalledWith({
+        id: 'a',
+        liste: 'wiedervorlage',
+        seit: SEIT,
+        followupAm: '2027-01-15',
+      })
+      m.toastUndo.mockClear()
+      await ziehe('b', 'angeschrieben')
+      await rueckgaengig()
+      expect(m.verschieben).toHaveBeenLastCalledWith({ id: 'b', liste: 'wiedervorlage', seit: SEIT, followupAm: null })
+    })
+  })
+
+  // Auch dort setzt der Server das Follow-up beim Hineinlegen selbst (er leert es)
+  it('aus „Verloren“ herausgezogen: Rückgängig gibt das Follow-up von vorher mit', async () => {
+    zeigen([karte('a', 'verloren', 'Petra Probelauf', { board_followup_am: '2026-12-08' })])
+    await ziehe('a', 'angeschrieben')
+    await waitFor(() => expect(m.toastUndo).toHaveBeenCalledTimes(1))
+    const [, zurueck] = m.toastUndo.mock.calls[0] as [string, () => Promise<void>]
+    await act(async () => {
+      await zurueck()
+    })
+    expect(m.verschieben).toHaveBeenLastCalledWith({ id: 'a', liste: 'verloren', seit: SEIT, followupAm: '2026-12-08' })
   })
 
   it('scheitert der Zug, gibt es keinen Rückgängig-Toast (den Fehler meldet die Daten-Schicht)', async () => {
@@ -489,7 +653,7 @@ describe('Board: Follow-up auf der Karte', () => {
     expect(screen.getByRole('button', { name: 'Heute fällig 1' })).toBeInTheDocument()
   })
 
-  it('Popover „Follow-up“: drei große Flächen und ein Datumsfeld ab heute; „Erledigt“ nur, wenn eines eingetragen ist', () => {
+  it('Popover „Follow-up“: vier große Flächen und ein Datumsfeld ab heute; „Erledigt“ nur, wenn eines eingetragen ist', () => {
     zeigen([
       karte('a', 'angeschrieben'),
       karte('b', 'angeschrieben', 'Max Muster', { board_followup_am: '2026-12-08' }),
@@ -500,6 +664,7 @@ describe('Board: Follow-up auf der Karte', () => {
       'In 3 Tagen',
       'In 1 Woche',
       'In 2 Wochen',
+      'In 3 Monaten',
     ])
     for (const knopf of popover.getAllByRole('button')) expect(knopf).toHaveClass('h-11', 'w-full')
     const datum = popover.getByLabelText('Datum')
@@ -518,6 +683,7 @@ describe('Board: Follow-up auf der Karte', () => {
       'In 3 Tagen',
       'In 1 Woche',
       'In 2 Wochen',
+      'In 3 Monaten',
       'Erledigt',
     ])
     expect(popover.getByLabelText('Datum')).toHaveValue('2026-12-08')
@@ -527,6 +693,8 @@ describe('Board: Follow-up auf der Karte', () => {
     ['In 3 Tagen', '2026-12-04'],
     ['In 1 Woche', '2026-12-08'],
     ['In 2 Wochen', '2026-12-15'],
+    // Dienstag 01.12.2026 + 3 Monate = Montag 01.03.2027
+    ['In 3 Monaten', '2027-03-01'],
   ])('„%s“ trägt den %s ein und schließt das Popover', (flaeche, tag) => {
     zeigen([karte('a', 'angeschrieben')])
     fireEvent.click(followupOeffnen('a').getByRole('button', { name: flaeche }))
@@ -544,6 +712,34 @@ describe('Board: Follow-up auf der Karte', () => {
     // + 14 Tage ist der Dienstag, 05.01.2027 – ein Werktag bleibt, wie er ist
     fireEvent.click(followupOeffnen('a').getByRole('button', { name: 'In 2 Wochen' }))
     expect(m.followup).toHaveBeenLastCalledWith({ id: 'a', am: '2027-01-05' })
+    // + 3 Monate ist Montag, der 22.03.2027; vom 26.12. aus wäre es Karfreitag → Dienstag nach Ostern
+    fireEvent.click(followupOeffnen('a').getByRole('button', { name: 'In 3 Monaten' }))
+    expect(m.followup).toHaveBeenLastCalledWith({ id: 'a', am: '2027-03-22' })
+    vi.setSystemTime(new Date('2026-12-26T10:00:00+01:00'))
+    act(() => {
+      window.dispatchEvent(new Event('focus'))
+    })
+    fireEvent.click(followupOeffnen('a').getByRole('button', { name: 'In 3 Monaten' }))
+    expect(m.followup).toHaveBeenLastCalledWith({ id: 'a', am: '2027-03-30' })
+  })
+
+  // 03.12.2026 (Vincent: „3 Monate als Standard reichen; man sollte es aber auch flexibel selbst datumsgenau entscheiden können“)
+  it('in „Wiedervorlage“ lässt sich der Tag datumsgenau wählen – und wie überall verschieben oder erledigen', () => {
+    zeigen([karte('w', 'wiedervorlage', 'Jonas Schablone', { board_followup_am: '2027-03-01' })])
+    let popover = followupOeffnen('w')
+    expect(popover.getByLabelText('Datum')).toHaveValue('2027-03-01')
+    fireEvent.change(popover.getByLabelText('Datum'), { target: { value: '2027-04-15' } })
+    expect(m.followup).toHaveBeenLastCalledWith({ id: 'w', am: '2027-04-15' })
+    keinPopover()
+    // der Tag in drei Monaten steht schon da: noch einmal gewählt schreibt nichts
+    fireEvent.click(followupOeffnen('w').getByRole('button', { name: 'In 3 Monaten' }))
+    expect(m.followup).toHaveBeenCalledTimes(1)
+    fireEvent.click(followupOeffnen('w').getByRole('button', { name: 'In 2 Wochen' }))
+    expect(m.followup).toHaveBeenLastCalledWith({ id: 'w', am: '2026-12-15' })
+    popover = followupOeffnen('w')
+    fireEvent.click(popover.getByRole('button', { name: 'Erledigt' }))
+    expect(m.followup).toHaveBeenLastCalledWith({ id: 'w', am: null })
+    expect(m.verschieben).not.toHaveBeenCalled()
   })
 
   it('ein Datum aus dem Kalender gilt sofort und schließt das Popover; ein Tag vor heute wird nicht angenommen', () => {
@@ -639,8 +835,10 @@ describe('Board: Follow-up auf der Karte', () => {
     expect(m.followup).toHaveBeenCalledWith({ id: 'a', am: '2026-12-15' })
   })
 
-  it('auch in „Im Geschäft“ und „Verloren“ lässt sich ein Follow-up eintragen', () => {
-    zeigen([karte('i', 'im_geschaeft'), karte('v', 'verloren', 'Max Muster')])
+  it('auch in „Im Geschäft“, „Wiedervorlage“ und „Verloren“ lässt sich ein Follow-up eintragen', () => {
+    zeigen([karte('i', 'im_geschaeft'), karte('v', 'verloren', 'Max Muster'), karte('w', 'wiedervorlage', 'Jana Kurz')])
+    fireEvent.click(followupOeffnen('w').getByRole('button', { name: 'In 3 Monaten' }))
+    expect(m.followup).toHaveBeenLastCalledWith({ id: 'w', am: '2027-03-01' })
     fireEvent.click(followupOeffnen('i').getByRole('button', { name: 'In 2 Wochen' }))
     expect(m.followup).toHaveBeenLastCalledWith({ id: 'i', am: '2026-12-15' })
     fireEvent.click(followupOeffnen('v').getByRole('button', { name: 'In 3 Tagen' }))
@@ -821,6 +1019,163 @@ describe('Board: Fokus, wenn eine Karte nach einer Follow-up-Wahl aus der Ansich
     expect(nameVon('b')).not.toHaveFocus()
     expect(document.body).toHaveFocus()
   })
+
+  // 03.12.2026: Die Karten stehen nach Fälligkeit – ein neues Follow-up rückt die Karte an eine andere Stelle der Liste
+  it('rückt die Karte nach der Wahl nur an eine andere Stelle, bleibt der Fokus bei ihr – auf ihrem Follow-up-Knopf', async () => {
+    const { rerender } = render(zeichne([a, b, c]))
+    fireEvent.click(followupOeffnen('a').getByRole('button', { name: 'In 2 Wochen' }))
+    // so reicht das Board die Liste danach herein: die Karte steht jetzt hinter den beiden fälligen
+    rerender(zeichne([b, c, { ...a, board_followup_am: '2026-12-15' }]))
+    expect(kartenIn('Angeschrieben').map((k) => k.dataset['karte'])).toEqual(['b', 'c', 'a'])
+    await waitFor(() => expect(followupVon('a')).toHaveFocus())
+    expect(followupVon('a')).toHaveTextContent('Follow-up fällig in 2 Wochen')
+    expect(nameVon('b')).not.toHaveFocus()
+  })
+
+  it('auch wenn die Karte nach oben rückt (die anderen werden umgehängt), bleibt der Fokus bei ihr', async () => {
+    const ohne = karte('o', 'angeschrieben', 'Otto Ohnelink')
+    const { rerender } = render(zeichne([a, b, ohne]))
+    fireEvent.click(followupOeffnen('o').getByRole('button', { name: 'In 3 Tagen' }))
+    await waitFor(() => expect(followupVon('o')).toHaveFocus())
+    // eine überfällige Karte der anderen Person kommt dazu und ein Follow-up wird früher: die Reihenfolge dreht sich
+    rerender(zeichne([{ ...ohne, board_followup_am: '2026-11-20' }, a, b]))
+    expect(kartenIn('Angeschrieben').map((k) => k.dataset['karte'])).toEqual(['o', 'a', 'b'])
+    expect(followupVon('o')).toHaveFocus()
+  })
+
+  // Lange Liste: Die Karte ist noch in der Liste, steht aber hinter „Weitere anzeigen“ – ihr Knopf ist aus dem Dokument
+  it('rutscht die Karte hinter „Weitere anzeigen“, bekommt die nachrückende Karte den Fokus', () => {
+    const viele = Array.from({ length: 52 }, (_, i) =>
+      karte(`k${i}`, 'angeschrieben', `Test Person ${i}`, { board_followup_am: i === 0 ? '2026-12-01' : '2026-12-02' }),
+    )
+    const { rerender } = render(zeichne(viele))
+    expect(karteVon('k0')).not.toBeNull()
+    fireEvent.click(followupOeffnen('k0').getByRole('button', { name: 'In 3 Monaten' }))
+    rerender(zeichne([...viele.slice(1), { ...viele[0]!, board_followup_am: '2027-03-01' }]))
+    expect(karteVon('k0')).toBeNull()
+    expect(kopf('Angeschrieben')).toHaveTextContent(/^Angeschrieben52 Karten$/)
+    expect(nameVon('k1')).toHaveFocus()
+  })
+})
+
+// 03.12.2026 (Mike: „Leads am besten nach Follow-up-Fälligkeit sortieren“; Vincent: „für alle 4!“ – seit „Wiedervorlage“ fünf)
+describe('Board: Karten nach Fälligkeit des Follow-ups', () => {
+  const ids = (titel: string) => kartenIn(titel).map((k) => k.dataset['karte'])
+  // geliefert wie aus der Daten-Schicht: zuletzt hineingekommen oben, ohne Blick aufs Follow-up
+  const karten = [
+    karte('a-ohne-neu', 'angeschrieben', 'Petra Probelauf'),
+    karte('a-woche', 'angeschrieben', 'Max Muster', { board_followup_am: '2026-12-08' }),
+    karte('a-heute', 'angeschrieben', 'Hanna Heute', { board_followup_am: '2026-12-01' }),
+    karte('a-ohne-alt', 'angeschrieben', 'Kim Keins'),
+    karte('a-ueberfaellig', 'angeschrieben', 'Uwe Ueberfaellig', { board_followup_am: '2026-11-20', owner_id: M }),
+    karte('a-morgen', 'angeschrieben', 'Olaf Offen', { board_followup_am: '2026-12-02' }),
+    karte('g-ohne', 'gespraech', 'Jana Kurz'),
+    karte('g-morgen', 'gespraech', 'Gerd Gestern', { board_followup_am: '2026-12-02' }),
+    karte('g-gestern', 'gespraech', 'Jonas Schablone', { board_followup_am: '2026-11-30' }),
+    karte('i-ohne', 'im_geschaeft', 'Lukas Attrappe'),
+    karte('i-heute', 'im_geschaeft', 'Otto Ohnelink', { board_followup_am: '2026-12-01' }),
+    karte('w-maerz', 'wiedervorlage', 'Test Person 1', { board_followup_am: '2027-03-01' }),
+    karte('w-februar', 'wiedervorlage', 'Test Person 2', { board_followup_am: '2027-02-01' }),
+    karte('w-ohne', 'wiedervorlage', 'Test Person 3'),
+    karte('w-heute', 'wiedervorlage', 'Test Person 4', { board_followup_am: '2026-12-01' }),
+    karte('v-ohne', 'verloren', 'Test Person 5'),
+    karte('v-woche', 'verloren', 'Test Person 6', { board_followup_am: '2026-12-08' }),
+  ]
+
+  it('in jeder der fünf Listen: überfällig, heute, die kommenden – danach die Karten ohne Follow-up, zuletzt hineingekommen oben', () => {
+    zeigen(karten)
+    expect(ids('Angeschrieben')).toEqual([
+      'a-ueberfaellig',
+      'a-heute',
+      'a-morgen',
+      'a-woche',
+      'a-ohne-neu',
+      'a-ohne-alt',
+    ])
+    expect(ids('Gespräch vereinbart')).toEqual(['g-gestern', 'g-morgen', 'g-ohne'])
+    expect(ids('Im Geschäft')).toEqual(['i-heute', 'i-ohne'])
+    expect(ids('Wiedervorlage')).toEqual(['w-heute', 'w-februar', 'w-maerz', 'w-ohne'])
+    expect(ids('Verloren')).toEqual(['v-woche', 'v-ohne'])
+  })
+
+  it('gleicher Tag: die gelieferte Reihenfolge bleibt', () => {
+    zeigen([
+      karte('c', 'angeschrieben', 'Petra Probelauf', { board_followup_am: '2026-12-04' }),
+      karte('a', 'angeschrieben', 'Max Muster', { board_followup_am: '2026-12-04' }),
+      karte('b', 'angeschrieben', 'Jana Kurz', { board_followup_am: '2026-12-04' }),
+    ])
+    expect(ids('Angeschrieben')).toEqual(['c', 'a', 'b'])
+  })
+
+  it('Suche, Zugehörigkeit und „Heute fällig“ ändern die Reihenfolge nicht', () => {
+    zeigen(karten)
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'Zugehörigkeit' })).getByRole('button', { name: 'Vincent' }),
+    )
+    expect(ids('Angeschrieben')).toEqual(['a-heute', 'a-morgen', 'a-woche', 'a-ohne-neu', 'a-ohne-alt'])
+    fireEvent.click(within(screen.getByRole('group', { name: 'Zugehörigkeit' })).getByRole('button', { name: 'Alle' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Heute fällig/ }))
+    expect(ids('Angeschrieben')).toEqual(['a-ueberfaellig', 'a-heute'])
+    expect(ids('Wiedervorlage')).toEqual(['w-heute'])
+    fireEvent.click(screen.getByRole('button', { name: /^Heute fällig/ }))
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Suchen' }), { target: { value: 'test person' } })
+    expect(ids('Wiedervorlage')).toEqual(['w-heute', 'w-februar', 'w-maerz', 'w-ohne'])
+  })
+
+  it('ein neues Follow-up rückt die Karte sofort an ihre Stelle, „Erledigt“ stellt sie zu den Karten ohne', () => {
+    const start = [
+      karte('neu', 'angeschrieben', 'Petra Probelauf'),
+      karte('heute', 'angeschrieben', 'Hanna Heute', { board_followup_am: '2026-12-01' }),
+      karte('woche', 'angeschrieben', 'Max Muster', { board_followup_am: '2026-12-08' }),
+      karte('alt', 'angeschrieben', 'Kim Keins'),
+    ]
+    const { rerender } = zeigen(start)
+    expect(ids('Angeschrieben')).toEqual(['heute', 'woche', 'neu', 'alt'])
+    // so sieht der Board-Cache nach der Wahl aus (optimistisch, noch vor der Antwort): nur das eine Feld ist anders
+    const mitFollowup = (id: string, am: string | null) =>
+      (m.karten as BoardKarte[]).map((k) => (k.id === id ? { ...k, board_followup_am: am } : k))
+    fireEvent.click(followupOeffnen('alt').getByRole('button', { name: 'In 3 Tagen' }))
+    expect(m.followup).toHaveBeenLastCalledWith({ id: 'alt', am: '2026-12-04' })
+    m.karten = mitFollowup('alt', '2026-12-04')
+    rerender(baum())
+    expect(ids('Angeschrieben')).toEqual(['heute', 'alt', 'woche', 'neu'])
+    fireEvent.click(followupOeffnen('heute').getByRole('button', { name: 'Erledigt' }))
+    m.karten = mitFollowup('heute', null)
+    rerender(baum())
+    // ohne Follow-up steht sie wieder bei den Karten ohne – dort in der gelieferten Reihenfolge, also hinter „neu“
+    expect(ids('Angeschrieben')).toEqual(['alt', 'woche', 'neu', 'heute'])
+    fireEvent.click(followupOeffnen('woche').getByRole('button', { name: 'In 3 Monaten' }))
+    m.karten = mitFollowup('woche', '2027-03-01')
+    rerender(baum())
+    expect(ids('Angeschrieben')).toEqual(['alt', 'woche', 'neu', 'heute'])
+    expect(followupVon('woche')).toHaveTextContent('Follow-up am 01.03.')
+  })
+
+  it('eine Karte, die in eine andere Liste gezogen wurde, steht dort nach ihrem Follow-up – nicht einfach oben', () => {
+    const start = [
+      karte('gezogen', 'gespraech', 'Petra Probelauf', {
+        board_followup_am: '2026-12-08',
+        board_seit: '2026-12-01T08:00:00+00:00',
+      }),
+      karte('g-heute', 'gespraech', 'Hanna Heute', { board_followup_am: '2026-12-01' }),
+      karte('g-ohne', 'gespraech', 'Kim Keins'),
+    ]
+    zeigen(start)
+    // zuletzt hineingekommen – und trotzdem hinter der Karte, die heute fällig ist
+    expect(ids('Gespräch vereinbart')).toEqual(['g-heute', 'gezogen', 'g-ohne'])
+  })
+
+  it('lange Liste: „Weitere anzeigen“ legt in derselben Reihenfolge nach – die fälligen stehen unter den ersten 50', () => {
+    zeigen([
+      ...Array.from({ length: 55 }, (_, i) => karte(`k${i}`, 'angeschrieben', `Test Person ${i}`)),
+      karte('faellig', 'angeschrieben', 'Hanna Heute', { board_followup_am: '2026-12-01' }),
+    ])
+    expect(ids('Angeschrieben').slice(0, 3)).toEqual(['faellig', 'k0', 'k1'])
+    expect(ids('Angeschrieben')).toHaveLength(50)
+    fireEvent.click(within(liste('Angeschrieben')).getByRole('button', { name: 'Weitere anzeigen' }))
+    expect(ids('Angeschrieben')).toHaveLength(56)
+    expect(ids('Angeschrieben').at(-1)).toBe('k54')
+  })
 })
 
 describe('Board: Karte öffnen und die Zurück-Taste', () => {
@@ -965,6 +1320,8 @@ describe('Board: Lead hinzufügen', () => {
       linkedinUrl: 'https://www.linkedin.com/in/petra-probelauf',
       ownerId: V,
       anrede: 'frau',
+      // vorbelegt mit heute (die Uhr steht auf dem 01.12.2026)
+      angeschriebenAm: '2026-12-01',
     })
     expect(karteVon('neu')).toHaveAttribute('data-hervorgehoben')
     expect(m.toast).not.toHaveBeenCalled()
@@ -1150,6 +1507,133 @@ describe('Board: Lead hinzufügen', () => {
       await hinzufuegen(oeffnen(), 'Hanna', 'Heute')
       expect(screen.getByRole('button', { name: 'Heute fällig 1' })).toHaveAttribute('aria-pressed', 'true')
       expect(karteVon('h')).toHaveAttribute('data-hervorgehoben')
+    })
+  })
+
+  // 03.12.2026 (Mike: „dass man eintragen kann, wann die Leads angeschrieben wurden … volle Kontrolle … was in den KPIs steht“)
+  describe('Angeschrieben am', () => {
+    const feld = (d: ReturnType<typeof oeffnen>) => d.getByLabelText('Angeschrieben am') as HTMLInputElement
+    const danach = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+    beforeEach(() => {
+      m.anlegen.mockResolvedValue({ status: 'neu', lead_id: 'x', liste: 'angeschrieben', owner_id: V })
+    })
+
+    it('Datumsfeld, vorbelegt mit heute, höchstens heute; groß wie die anderen Felder, am Telefon 16 px', () => {
+      zeigen([])
+      const d = oeffnen()
+      expect(feld(d)).toHaveAttribute('type', 'date')
+      expect(feld(d)).toHaveValue('2026-12-01')
+      expect(feld(d)).toHaveAttribute('max', '2026-12-01')
+      expect(feld(d)).not.toHaveAttribute('min')
+      // 44 px hoch (der Rahmen), 16 px Schrift am Telefon – iOS zoomt sonst beim Antippen hinein
+      expect(feld(d).parentElement).toHaveClass('h-11')
+      expect(feld(d)).toHaveClass('text-[15px]', 'max-md:text-[16px]')
+      // ohne Hinweistext, ohne Tastenmarken
+      expect(screen.getByRole('dialog').querySelector('kbd')).toBeNull()
+      expect(d.queryByRole('alert')).toBeNull()
+    })
+
+    it('steht vor dem Follow-up; mit Leitfäden teilt es sich eine Zeile mit „Leitfaden“, am Telefon untereinander', () => {
+      m.vorlagen = [{ id: 'lf-a', name: 'Probe-Eröffnung A', channel: 'linkedin', archiviert_at: null }]
+      zeigen([])
+      const d = oeffnen()
+      expect(danach(d.getByRole('group', { name: 'Zugehörigkeit' }), feld(d))).toBe(true)
+      expect(danach(d.getByLabelText('Leitfaden'), feld(d))).toBe(true)
+      expect(danach(feld(d), d.getByRole('group', { name: 'Follow-up' }))).toBe(true)
+      const zeile = feld(d).closest('.grid-cols-2')!
+      expect(zeile).toContainElement(d.getByLabelText('Leitfaden'))
+      expect(zeile).toHaveClass('max-md:grid-cols-1')
+    })
+
+    it('ohne Leitfäden steht es allein in seiner Zeile, in voller Breite', () => {
+      zeigen([])
+      const d = oeffnen()
+      expect(d.queryByLabelText('Leitfaden')).toBeNull()
+      expect(feld(d).closest('.grid-cols-2')).toBeNull()
+      expect(danach(d.getByRole('group', { name: 'Zugehörigkeit' }), feld(d))).toBe(true)
+    })
+
+    it('ein anderer Tag geht als angeschriebenAm an useKarteAnlegen', async () => {
+      zeigen([])
+      const d = oeffnen()
+      fireEvent.change(feld(d), { target: { value: '2026-11-27' } })
+      ausfuellen(d, 'Petra', 'Probelauf')
+      fireEvent.click(d.getByRole('button', { name: 'Hinzufügen' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(m.anlegen).toHaveBeenCalledTimes(1)
+      expect(m.anlegen).toHaveBeenCalledWith(
+        expect.objectContaining({ vorname: 'Petra', angeschriebenAm: '2026-11-27' }),
+      )
+    })
+
+    it('nicht gemerkt: beim nächsten Öffnen steht wieder heute da – auch nach „Abbrechen“', async () => {
+      zeigen([])
+      let d = oeffnen()
+      fireEvent.change(feld(d), { target: { value: '2026-11-27' } })
+      ausfuellen(d, 'Petra', 'Probelauf')
+      fireEvent.click(d.getByRole('button', { name: 'Hinzufügen' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      d = oeffnen()
+      expect(feld(d)).toHaveValue('2026-12-01')
+      fireEvent.change(feld(d), { target: { value: '2026-11-20' } })
+      fireEvent.click(d.getByRole('button', { name: 'Abbrechen' }))
+      expect(feld(oeffnen())).toHaveValue('2026-12-01')
+    })
+
+    it('über Mitternacht: unangefasst folgt das Feld dem neuen Heute', async () => {
+      zeigen([])
+      const d = oeffnen()
+      vi.setSystemTime(new Date('2026-12-02T00:00:30+01:00'))
+      act(() => {
+        window.dispatchEvent(new Event('focus'))
+      })
+      expect(feld(d)).toHaveValue('2026-12-02')
+      expect(feld(d)).toHaveAttribute('max', '2026-12-02')
+      ausfuellen(d, 'Petra', 'Probelauf')
+      fireEvent.click(d.getByRole('button', { name: 'Hinzufügen' }))
+      await waitFor(() => expect(m.anlegen).toHaveBeenCalledTimes(1))
+      expect(m.anlegen.mock.calls[0]![0].angeschriebenAm).toBe('2026-12-02')
+    })
+
+    it('leer ist nicht erlaubt: „Bitte ein Datum wählen“ steht am Feld, die Datenbank wird nicht gefragt', () => {
+      zeigen([])
+      const d = oeffnen()
+      ausfuellen(d, 'Petra', 'Probelauf')
+      fireEvent.change(feld(d), { target: { value: '' } })
+      fireEvent.click(d.getByRole('button', { name: 'Hinzufügen' }))
+      expect(d.getByRole('alert')).toHaveTextContent(/^Bitte ein Datum wählen$/)
+      expect(feld(d)).toHaveAttribute('aria-invalid', 'true')
+      expect(feld(d)).toHaveAccessibleDescription('Bitte ein Datum wählen')
+      expect(m.anlegen).not.toHaveBeenCalled()
+      expect(screen.getByRole('dialog')).toBeInTheDocument()
+    })
+
+    it('ein getippter Tag nach heute wird abgelehnt – mit dem Satz der Datenbank, ohne Anfrage; korrigiert geht er durch', async () => {
+      zeigen([])
+      const d = oeffnen()
+      ausfuellen(d, 'Petra', 'Probelauf')
+      fireEvent.change(feld(d), { target: { value: '2026-12-02' } })
+      fireEvent.keyDown(feld(d), { key: 'Enter' })
+      expect(d.getByRole('alert')).toHaveTextContent(/^Der Tag des Anschreibens liegt in der Zukunft$/)
+      expect(feld(d)).toHaveAttribute('aria-invalid', 'true')
+      expect(m.anlegen).not.toHaveBeenCalled()
+      fireEvent.change(feld(d), { target: { value: '2026-11-30' } })
+      // Enter im Feld schickt ab wie in den Feldern darüber
+      fireEvent.keyDown(feld(d), { key: 'Enter' })
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(m.anlegen.mock.calls[0]![0].angeschriebenAm).toBe('2026-11-30')
+    })
+
+    it('lehnt die Datenbank den Tag ab, steht ihr Satz am Feld – nicht unter dem Formular', async () => {
+      m.anlegen.mockRejectedValue({ code: 'P0001', message: 'Der Tag des Anschreibens liegt in der Zukunft' })
+      zeigen([])
+      const d = oeffnen()
+      ausfuellen(d, 'Petra', 'Probelauf')
+      fireEvent.click(d.getByRole('button', { name: 'Hinzufügen' }))
+      expect(await d.findByRole('alert')).toHaveTextContent('Der Tag des Anschreibens liegt in der Zukunft')
+      expect(d.getAllByRole('alert')).toHaveLength(1)
+      expect(feld(d)).toHaveAttribute('aria-invalid', 'true')
+      expect(d.getByLabelText('LinkedIn-Link')).not.toHaveAttribute('aria-invalid')
     })
   })
 

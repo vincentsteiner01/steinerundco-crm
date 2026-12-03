@@ -1,7 +1,9 @@
 // Das Lead-Blatt (25.11.2026): Sheet von rechts, auf dem Telefon von unten. Die Hülle öffnet es über `?lead=<id>` auf jeder
 // Seite – auch für Leads von vor dem Neustart, die auf keiner Liste liegen (dann ist bei „Liste“ nichts gewählt; eine Liste
 // wählen und speichern legt die Karte aufs Board). Der E-Mail-Bereich hält Erlaubnis, Widerspruch und Einzelmail erreichbar.
-// 01.12.2026: Feld „Follow-up“ (Datum, drei schnelle Flächen, „Kein Follow-up“) – nur für Karten, die auf dem Board liegen.
+// 01.12.2026: Feld „Follow-up“ (Datum, schnelle Flächen, „Kein Follow-up“) – nur für Karten, die auf dem Board liegen.
+// 03.12.2026: fünfte Liste „Wiedervorlage“ (das Follow-up-Feld zeigt dann gleich den Tag in drei Monaten, den der Server setzt;
+// ein eigener Tag geht vor), die Fläche „In 3 Monaten“ und das Feld „Angeschrieben am“ – danach zählen die KPIs.
 // Ungespeicherte Änderungen gehen nie ohne Rückfrage verloren: Esc, Klick daneben, „Schließen“, „Abbrechen“, die Zurück-Taste
 // des Browsers (Android-Geste) und die zwei Wege aus dem Blatt hinaus, „Karte entfernen“ und „E-Mail schreiben“, fragen dann
 // „Änderungen verwerfen?“.
@@ -27,8 +29,8 @@ import { anzeigeName } from '@/lib/mitglied'
 import { useHeute } from '@/lib/useHeute'
 import { istTag } from '@/lib/zeit'
 import type { LeadMitBezug, Member, Salutation } from '@/types/domain'
-import { blattPatch, blattWerte, followupMoeglich, pruefeBlatt, type BlattWerte } from './blatt'
-import { FOLLOWUP_SCHNELL, followupAusWahl, schnellwahlVon, type FollowupWahl } from './followup'
+import { blattPatch, blattWerte, followupMoeglich, followupNachSpeichern, pruefeBlatt, type BlattWerte } from './blatt'
+import { FOLLOWUP_FLAECHEN, followupAusWahl, schnellwahlVon, type FollowupFlaeche } from './followup'
 import { Wahl } from './Wahl'
 import { useKartenAktionen } from './kartenAktionen'
 import { kartenKnoten, nameAufKarte } from './kartenKnoten'
@@ -43,8 +45,8 @@ const ANREDEN: { key: Exclude<Salutation, 'neutral'>; label: string }[] = [
   { key: 'frau', label: 'Frau' },
 ]
 const LISTEN = BOARD_LISTEN.map((l) => ({ key: l.key, label: l.titel }))
-const FOLLOWUPS: { key: FollowupWahl; label: string }[] = [
-  ...FOLLOWUP_SCHNELL.map((s) => ({ key: s.key, label: s.label })),
+const FOLLOWUPS: { key: FollowupFlaeche | 'keins'; label: string }[] = [
+  ...FOLLOWUP_FLAECHEN.map((f) => ({ key: f.key, label: f.label })),
   { key: 'keins', label: 'Kein Follow-up' },
 ]
 /** Fehlercodes von PostgREST/Postgres für „diese Zeile gibt es nicht“ bzw. „das ist keine ID“. */
@@ -190,7 +192,11 @@ function Formular({ lead, onGeaendert, mitRueckfrage, onClose }: FormularProps) 
   const [versucht, setVersucht] = useState(false)
   const heute = useHeute()
   const setze = <K extends keyof BlattWerte>(feld: K, wert: BlattWerte[K]) => setW((alt) => ({ ...alt, [feld]: wert }))
-  const fehler = versucht ? pruefeBlatt(basis, w) : {}
+  const fehler = versucht ? pruefeBlatt(basis, w, heute) : {}
+  // Was nach dem Speichern auf der Karte steht: in „Wiedervorlage“ setzt der Server den Tag in drei Monaten
+  const followup = followupNachSpeichern(basis, w, heute)
+  // Kommt der Lead mit diesem Speichern erst aufs Board, gilt ohne eigene Wahl heute (setzt der Server)
+  const angeschrieben = w.board_angeschrieben_am ?? (basis.board_liste === null ? heute : '')
   const members = sortiereMitglieder(alleMitglieder).filter((m): m is Member & { id: string } => !!m.id)
 
   // Geändert ist, was „Speichern“ schreiben würde (Leerzeichen am Rand zählen nicht)
@@ -209,12 +215,13 @@ function Formular({ lead, onGeaendert, mitRueckfrage, onClose }: FormularProps) 
   const absenden = (e: FormEvent) => {
     e.preventDefault()
     setVersucht(true)
-    if (speichern.isPending || Object.keys(pruefeBlatt(basis, w)).length > 0) return
+    if (speichern.isPending || Object.keys(pruefeBlatt(basis, w, heute)).length > 0) return
     const patch = blattPatch(basis, w)
     // auch wenn erst eine Liste gewählt und dann im offenen Blatt der Widerspruch erfasst wurde
     if (listeGesperrt) {
       delete patch.board_liste
       delete patch.board_followup_am
+      delete patch.board_angeschrieben_am
     }
     if (Object.keys(patch).length === 0) return onClose()
     speichern.mutate(
@@ -348,6 +355,23 @@ function Formular({ lead, onGeaendert, mitRueckfrage, onClose }: FormularProps) 
             />
           </fieldset>
         </Feld>
+        {/* Nur für Karten auf dem Board: der Tag, an dem die Person angeschrieben wurde – danach zählen die KPIs */}
+        {w.board_liste !== null && !listeGesperrt ? (
+          <Feld label="Angeschrieben am" htmlFor={`${id}-angeschrieben`}>
+            <Input
+              id={`${id}-angeschrieben`}
+              groesse="L"
+              type="date"
+              max={heute}
+              value={angeschrieben}
+              onChange={(e) => {
+                const tag = e.target.value
+                if (tag === '' || istTag(tag)) setze('board_angeschrieben_am', tag || null)
+              }}
+              fehler={fehler.angeschrieben}
+            />
+          </Feld>
+        ) : null}
         {/* Nur für Karten auf dem Board – und nicht, während die Karte nach „Verloren“ wandert (dort leert der Server es) */}
         {followupMoeglich(basis, w) && !listeGesperrt ? (
           <Feld label="Follow-up" htmlFor={`${id}-followup`}>
@@ -356,7 +380,7 @@ function Formular({ lead, onGeaendert, mitRueckfrage, onClose }: FormularProps) 
               groesse="L"
               type="date"
               min={heute}
-              value={w.board_followup_am ?? ''}
+              value={followup ?? ''}
               onChange={(e) => {
                 // ein halb getipptes Datum meldet der Browser als leer
                 const tag = e.target.value
@@ -367,7 +391,7 @@ function Formular({ lead, onGeaendert, mitRueckfrage, onClose }: FormularProps) 
               raster
               ariaLabel="Follow-up wählen"
               optionen={FOLLOWUPS}
-              wert={w.board_followup_am === null ? 'keins' : schnellwahlVon(w.board_followup_am, heute)}
+              wert={followup === null ? 'keins' : schnellwahlVon(followup, heute)}
               onChange={(k) => setze('board_followup_am', followupAusWahl(k, heute))}
             />
           </Feld>

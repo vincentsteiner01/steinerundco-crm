@@ -3,6 +3,9 @@
 // Verschwindet eine Karte nach einer Follow-up-Wahl aus der Ansicht („Heute fällig“ ist an, das Follow-up ist erledigt), bleibt
 // der Fokus in der Liste: auf der nachrückenden Karte, sonst der davor, in der leeren Liste auf dem Titel – nicht auf <body>,
 // von wo Tab wieder am Seitenanfang begänne.
+// 03.12.2026: Die Karten stehen nach Fälligkeit (das Board reicht sie schon sortiert herein). Ein neues Follow-up rückt die Karte
+// an eine andere Stelle – der Fokus bleibt dabei auf ihr (React hält ihn beim Umhängen, das Popover gibt ihn an ihren
+// Follow-up-Knopf zurück). Nur wenn sie hinter „Weitere anzeigen“ rutscht, ist sie wie verschwunden: dann erbt die nachrückende.
 import { useDroppable } from '@dnd-kit/core'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/Button'
@@ -66,11 +69,12 @@ export function Liste({
     onFollowup(karte, am)
   }
   useLayoutEffect(() => {
-    // Die erste Änderung der Liste nach der Wahl entscheidet: Ist die Karte noch da, ist nichts zu retten (das Popover gibt
-    // den Fokus selbst an ihren Follow-up-Knopf zurück) – und ein späteres Verschwinden hat mit der Wahl nichts mehr zu tun.
+    // Die erste Änderung der Liste nach der Wahl entscheidet: Ist die Karte noch zu sehen (auch an anderer Stelle), ist nichts
+    // zu retten (das Popover gibt den Fokus selbst an ihren Follow-up-Knopf zurück) – und ein späteres Verschwinden hat mit der
+    // Wahl nichts mehr zu tun. Gefragt wird das Dokument: eine Karte hinter „Weitere anzeigen“ ist nicht mehr da.
     const f = fokusNachWahl.current
     fokusNachWahl.current = null
-    if (!f || karten.some((k) => k.id === f.weg)) return
+    if (!f || kartenKnoten(f.weg, bereich.current)) return
     // hat inzwischen etwas anderes den Fokus, bleibt er dort
     if (document.activeElement && document.activeElement !== document.body) return
     // Ziel ist der Name der Karte (öffnet das Blatt), nicht ihr Follow-up-Knopf
@@ -114,17 +118,27 @@ export function Liste({
           isOver && 'ring-signal/50 ring-2',
         )}
       >
-        <header className="flex h-10 shrink-0 items-center gap-2 px-1.5">
-          {/* tabIndex -1: Ziel für den Fokus, wenn die letzte Karte die Liste verlassen hat */}
-          <h2 ref={kopf} id={titelId} tabIndex={-1} className="text-h3 text-ink-bright truncate rounded-xs">
-            {titel}
-          </h2>
-          {laedt || fehler ? null : (
-            <span className="text-small text-ink-3 tnum">
-              {karten.length}
-              <span className="sr-only"> Karten</span>
-            </span>
-          )}
+        {/* Fünf Listen im Raster sind bei 1280 px nur 187 px breit: „Gespräch vereinbart“ bricht dann um, statt mit „…“ zu
+            enden. Titel und Zahl fließen als eine Zeile Text – die Zahl bleibt am letzten Wort und rutscht nie allein in die
+            nächste Zeile. Zwei Zeilen füllen genau die 40 px des Kopfs: alle Listen beginnen weiter auf derselben Höhe. */}
+        <header className="flex min-h-10 shrink-0 items-center px-1.5">
+          <div className="min-w-0 leading-[1.25] [overflow-wrap:anywhere]">
+            {/* tabIndex -1: Ziel für den Fokus, wenn die letzte Karte die Liste verlassen hat */}
+            <h2
+              ref={kopf}
+              id={titelId}
+              tabIndex={-1}
+              className="text-h3 text-ink-bright inline rounded-xs leading-[1.25]"
+            >
+              {titel}
+            </h2>
+            {laedt || fehler ? null : (
+              <span className="text-small text-ink-3 tnum ml-2">
+                {karten.length}
+                <span className="sr-only"> Karten</span>
+              </span>
+            )}
+          </div>
         </header>
         {laedt ? (
           <Skeleton zeilen={3} className="px-1.5 py-3" />

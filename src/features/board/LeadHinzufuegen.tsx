@@ -4,6 +4,8 @@
 // Der Link wird schon hier geprüft und auf den Profil-Teil gekürzt (lib/url linkedinProfilLink).
 // 26.11.2026: dazu der benutzte Leitfaden (freiwillig; der zuletzt gewählte ist vorgewählt – LeitfadenWahl).
 // 01.12.2026: dazu das Follow-up (Keins · In 3 Tagen · In 1 Woche · In 2 Wochen); auch hier ist die letzte Wahl vorgewählt.
+// 03.12.2026 (Mike: „dass man eintragen kann, wann die Leads angeschrieben wurden“): dazu „Angeschrieben am“ – vorbelegt mit
+// heute, nie in der Zukunft. Nach diesem Tag zählen die KPIs; im Lead-Blatt lässt er sich später ändern.
 import { useId, useMemo, useState, type KeyboardEvent } from 'react'
 import { Avatar } from '@/components/ui/Avatar'
 import { Dialog } from '@/components/ui/Dialog'
@@ -17,8 +19,9 @@ import { linkedinProfilLink } from '@/lib/url'
 import { useHeute } from '@/lib/useHeute'
 import { useIstTelefon } from '@/lib/useMediaQuery'
 import { anredeAusVorname } from '@/lib/vornamen'
+import { istTag } from '@/lib/zeit'
 import type { Member } from '@/types/domain'
-import { KEIN_PROFIL_LINK } from './blatt'
+import { ANGESCHRIEBEN_IN_ZUKUNFT, DATUM_FEHLT, KEIN_PROFIL_LINK } from './blatt'
 import { FOLLOWUP_SCHNELL, followupAusWahl, letztesFollowup, merkeFollowup, type FollowupWahl } from './followup'
 import { letzterLeitfaden, merkeLeitfaden, vorgewaehlterLeitfaden, waehlbareLeitfaeden } from './leitfaden'
 import { LeitfadenWahl } from './LeitfadenWahl'
@@ -65,6 +68,9 @@ export function LeadHinzufuegen({ offen, onOpenChange, members, meId, onAngelegt
   const followupWert = followup ?? gemerktesFollowup
   const heute = useHeute()
   const telefon = useIstTelefon()
+  // undefined = nicht angefasst → heute (läuft über Mitternacht mit); ein geleertes Feld ist ''
+  const [angeschrieben, setAngeschrieben] = useState<string | undefined>(undefined)
+  const angeschriebenWert = angeschrieben ?? heute
 
   const schliessen = (o: boolean) => {
     onOpenChange(o)
@@ -75,6 +81,7 @@ export function LeadHinzufuegen({ offen, onOpenChange, members, meId, onAngelegt
     setOwner(null)
     setLeitfaden(undefined)
     setFollowup(undefined)
+    setAngeschrieben(undefined)
     setFehler(null)
   }
 
@@ -85,6 +92,8 @@ export function LeadHinzufuegen({ offen, onOpenChange, members, meId, onAngelegt
     // /overlay/contact-info/ (LinkedIn mit offener „Kontaktinfo“). Alles andere steht sofort am Feld, ohne Anfrage.
     const profil = link.trim() ? linkedinProfilLink(link) : ''
     if (profil === null) return setFehler(KEIN_PROFIL_LINK)
+    if (!istTag(angeschriebenWert)) return setFehler(DATUM_FEHLT)
+    if (angeschriebenWert > heute) return setFehler(ANGESCHRIEBEN_IN_ZUKUNFT)
     setFehler(null)
     try {
       const ergebnis = await anlegen.mutateAsync({
@@ -96,6 +105,7 @@ export function LeadHinzufuegen({ offen, onOpenChange, members, meId, onAngelegt
         leitfadenId: leitfadenWert ?? undefined,
         // der Tag zählt ab dem Augenblick des Anlegens
         followupAm: followupAusWahl(followupWert, heute) ?? undefined,
+        angeschriebenAm: angeschriebenWert,
       })
       merkeLeitfaden(leitfadenWert)
       merkeFollowup(followupWert)
@@ -109,6 +119,7 @@ export function LeadHinzufuegen({ offen, onOpenChange, members, meId, onAngelegt
   // Der Fehler steht an dem Feld, das er meint; alles andere (Sperrliste, Widerspruch, Netz) unter dem Formular
   const amNamen = fehler !== null && /Namen/.test(fehler)
   const amLink = fehler !== null && /LinkedIn/.test(fehler)
+  const amDatum = fehler !== null && /Datum|Anschreibens/.test(fehler)
   const mitEnter = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== 'Enter') return
     e.preventDefault()
@@ -121,6 +132,8 @@ export function LeadHinzufuegen({ offen, onOpenChange, members, meId, onAngelegt
       offen={offen}
       onOpenChange={schliessen}
       titel="Lead hinzufügen"
+      // auf kleinen Telefonen höher als der Bildschirm: dann scrollt der Dialog in sich
+      className="max-h-[calc(100dvh-32px)] overflow-y-auto"
       primaer={{ label: 'Hinzufügen', onClick: () => void hinzufuegen(), busy: anlegen.isPending }}
       kinder={
         <>
@@ -186,16 +199,34 @@ export function LeadHinzufuegen({ offen, onOpenChange, members, meId, onAngelegt
                 }))}
             />
           </Feld>
-          {leitfaeden.length > 0 ? (
-            <Feld label="Leitfaden" htmlFor={`${id}-leitfaden`}>
-              <LeitfadenWahl
-                id={`${id}-leitfaden`}
-                leitfaeden={leitfaeden}
-                wert={leitfadenWert}
-                onChange={setLeitfaden}
+          {/* Leitfaden und Datum teilen sich eine Zeile – der Dialog wird durch das neue Feld nicht länger. Am Telefon
+              untereinander: nebeneinander wären beide zu schmal. */}
+          <div
+            className={leitfaeden.length > 0 ? 'grid grid-cols-2 gap-3 max-md:grid-cols-1 max-md:gap-3.5' : undefined}
+          >
+            {leitfaeden.length > 0 ? (
+              <Feld label="Leitfaden" htmlFor={`${id}-leitfaden`}>
+                <LeitfadenWahl
+                  id={`${id}-leitfaden`}
+                  leitfaeden={leitfaeden}
+                  wert={leitfadenWert}
+                  onChange={setLeitfaden}
+                />
+              </Feld>
+            ) : null}
+            <Feld label="Angeschrieben am" htmlFor={`${id}-angeschrieben`}>
+              <Input
+                id={`${id}-angeschrieben`}
+                groesse="L"
+                type="date"
+                max={heute}
+                value={angeschriebenWert}
+                onChange={(e) => setAngeschrieben(e.target.value)}
+                onKeyDown={mitEnter}
+                fehler={amDatum ? (fehler ?? undefined) : undefined}
               />
             </Feld>
-          ) : null}
+          </div>
           <Feld label="Follow-up">
             {/* Am Telefon passen die vier Flächen nicht in eine Zeile (295 px) – dort als 2 × 2 */}
             <Wahl
@@ -207,7 +238,7 @@ export function LeadHinzufuegen({ offen, onOpenChange, members, meId, onAngelegt
               className={telefon ? undefined : '[&>button]:px-1.5'}
             />
           </Feld>
-          {fehler !== null && !amNamen && !amLink ? (
+          {fehler !== null && !amNamen && !amLink && !amDatum ? (
             <p className="text-small text-danger" role="alert">
               {fehler}
             </p>

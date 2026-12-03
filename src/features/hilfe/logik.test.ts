@@ -3,6 +3,10 @@
 // (Reiter für OKR, Schlüssel `ziele`).
 // 01.12.2026: Die Knöpfe „Hat Interesse“/„Kein Interesse“ sind von den Karten verschwunden – kein Thema nennt sie mehr.
 // „Leads“ erklärt stattdessen Ziehen, das Feld „Liste“ im Lead-Blatt und das Follow-up („Heute fällig“, „Erledigt“).
+// 03.12.2026: „Leads“ nennt fünf Listen (mit „Wiedervorlage“: Follow-up in drei Monaten, änderbar), die Reihenfolge nach
+// Fälligkeit und „Angeschrieben am“; „KPIs“ sagt, dass „Angeschrieben“ nach diesem Tag zählt. Das Thema ist dafür an anderer
+// Stelle gestrafft (höchstens 180 Wörter, weiter eine Bildschirmseite): drei Schritte, ein Absatz zum Verschieben, die Felder
+// der Karte nicht mehr einzeln aufgezählt, „Suchen“ nur noch als Stichwort.
 // Die Links der Themen prüft links.test.ts gegen die Routentabelle.
 import { describe, expect, it } from 'vitest'
 import { klartext, linkZiele } from './markup'
@@ -74,22 +78,48 @@ describe('Themen', () => {
 
   it('neue Themen bleiben kurz – höchstens eine Bildschirmseite', () => {
     // Gemessen bei 1440 × 900: „Leads“ (damals 178 Wörter) endet bei 884 px. Wer hier anstößt, kürzt den Text, nicht die Grenze.
+    // 03.12.2026: Mit „Wiedervorlage“, Sortierung und „Angeschrieben am“ sind es 165 Wörter und 887 px – die Höhe machen auch
+    // die Blöcke: jeder Schritt, Absatz und Punkt kostet eine Zeile mit Abstand.
     for (const key of NEU) expect(woerter(themaVon(key)!), key).toBeLessThanOrEqual(180)
   })
 
-  it('Leads: vier Listen, verschieben durch Ziehen oder im Lead-Blatt, Lead-Blatt, Entfernen löscht nichts', () => {
-    const text = themaText(themaVon('leads')!)
-    for (const liste of ['angeschrieben', 'gespräch vereinbart', 'im geschäft', 'verloren'])
-      expect(text).toContain(liste)
-    // verschieben: ziehen – oder die Karte anklicken und dort die Liste wählen
-    expect(text).toContain('zieh die karte in eine andere liste')
-    expect(text).toContain('oder klick sie an und wähl dort die liste')
+  it('Leads: fünf Listen, verschieben durch Ziehen oder in der Karte, Karte öffnen und ändern, Entfernen löscht nichts', () => {
+    const thema = themaVon('leads')!
+    const text = themaText(thema)
+    expect(klartext(thema.kurz)).toBe('Dein Board: fünf Listen, jede Person eine Karte.')
+    expect(text).toContain('angeschrieben, gespräch vereinbart, im geschäft, wiedervorlage, verloren.')
+    expect(text).not.toMatch(/vier listen/)
+    // verschieben: ziehen – oder die Liste in der Karte wählen
+    expect(text).toContain('zieh die karte in eine andere liste oder wähl die liste in der karte')
     expect(text).toMatch(/verklickt\? unten erscheint kurz „rückgängig“/)
-    for (const wort of ['lead hinzufügen', 'ziehen', 'rückgängig', 'suchen', 'zugehörigkeit', 'e-mail-erlaubnis'])
+    for (const wort of ['lead hinzufügen', 'ziehen', 'rückgängig', 'zugehörigkeit', 'linkedin-link', 'follow-up'])
       expect(text, wort).toContain(wort)
-    for (const feld of ['name', 'anrede', 'firma', 'linkedin-link', 'liste', 'follow-up', 'notiz'])
-      expect(text, feld).toContain(feld)
+    // die Suche auf dem Board erklärt sich selbst – das Thema bleibt über das Stichwort auffindbar
+    expect(sucheThemen('suchen').map((t) => t.key)).toContain('leads')
+    // öffnen: in der Karte lässt sich alles ändern, gespeichert wird mit „Speichern“
+    expect(text).toContain(
+      'ein klick öffnet die karte. dort änderst du alles, auch „angeschrieben am“. dann „speichern“',
+    )
     expect(text).toMatch(/„karte entfernen“ .*nur vom board\. gelöscht wird nichts/)
+  })
+
+  it('Leads: „Wiedervorlage“ – Follow-up in drei Monaten, änderbar', () => {
+    const text = themaText(themaVon('leads')!)
+    expect(text).toContain('keine antwort? in „wiedervorlage“ bekommt die karte ein follow-up in drei monaten')
+    expect(text).toContain('den tag kannst du ändern')
+    // die Suche findet das Thema unter dem Namen der Liste
+    expect(sucheThemen('wiedervorlage').map((t) => t.key)).toEqual(['leads'])
+  })
+
+  it('Leads: „Angeschrieben am“ beim Hinzufügen und in der Karte', () => {
+    const thema = themaVon('leads')!
+    const schritte = bloeckeVon(thema, null).find((b) => b.art === 'schritte')!
+    expect(schritte.art === 'schritte' && schritte.punkte.map(klartext)).toEqual([
+      'Klick auf Leads und oben rechts auf „Lead hinzufügen“.',
+      'Namen und LinkedIn-Link eintragen. Zugehörigkeit und Follow-up wählen.',
+      'Früher geschrieben? Trag bei „Angeschrieben am“ den Tag ein. Dann „Hinzufügen“.',
+    ])
+    expect(themaText(thema)).toContain('dort änderst du alles, auch „angeschrieben am“')
   })
 
   it('Leads: Follow-up eintragen, „Heute fällig“, „Erledigt“', () => {
@@ -98,17 +128,18 @@ describe('Themen', () => {
       bloeckeVon(thema, null)
         .filter((b) => b.art === 'zwischentitel')
         .map((b) => b.text),
-    ).toEqual(['Karte hinzufügen', 'Karte verschieben', 'Follow-up', 'Karte finden und öffnen'])
+    ).toEqual(['Karte hinzufügen', 'Karte verschieben', 'Follow-up', 'Karte öffnen'])
     const text = themaText(thema)
     // was es ist und wo es steht
-    expect(text).toContain('das follow-up ist der tag, an dem du die person noch einmal anschreibst')
-    expect(text).toContain('es steht unter dem linkedin-link')
-    // eintragen: die drei schnellen Tage oder ein Datum – auch gleich beim Anlegen
-    expect(text).toContain('klick darauf und wähl: in 3 tagen, in 1 woche, in 2 wochen oder ein datum')
+    expect(text).toContain('das follow-up unter dem linkedin-link ist der tag, an dem du noch einmal schreibst')
+    // eintragen: die drei schnellen Tage, „in 3 Monaten“ oder ein Datum – auch gleich beim Anlegen
+    expect(text).toContain('klick darauf und wähl: in 3 tagen, 1 woche, 2 wochen, 3 monaten oder ein datum')
     expect(text).toContain('zugehörigkeit und follow-up wählen')
+    // sortiert nach Fälligkeit, in jeder Liste
+    expect(text).toContain('jede liste zeigt oben, wer zuerst dran ist')
     // „Bei wem ist heute fällig?“ – und der Klick danach
-    expect(text).toContain('oben zeigt „heute fällig“, wer heute dran ist')
-    expect(text).toMatch(/angeschrieben\? klick auf das follow-up und auf „erledigt“ – oder wähl den nächsten tag/)
+    expect(text).toContain('„heute fällig“ zeigt, wer heute dran ist')
+    expect(text).toMatch(/angeschrieben\? wähl im follow-up „erledigt“ oder den nächsten tag/)
   })
 
   it('kein Thema und keine häufige Frage nennt noch die entfernten Knöpfe', () => {
@@ -160,13 +191,17 @@ describe('Themen', () => {
     expect(text).toContain('die zahl des ganzen tages')
     expect(text).toContain('neu eintragen ersetzt die alte zahl')
     expect(text).toContain('mit „gestern“ trägst du nach')
-    // von selbst: die Karte zählt in der Liste, in die sie gelegt wird; zurück nimmt die Zahl heraus, vom Board nehmen ändert nichts
-    expect(text).toContain('karte anlegen zählt als angeschrieben')
+    // von Hand, kurz gesagt: versendet und angenommen
+    expect(text).toContain('dort trägst du einmal am tag ein: versendet und angenommen')
+    // von selbst: jede Karte zählt als Angeschrieben – am Tag „Angeschrieben am“, der sich in der Karte ändern lässt
+    expect(text).toContain('jede karte zählt als angeschrieben – am tag „angeschrieben am“')
+    expect(text).toContain('den änderst du in der karte')
+    // … und in der Liste, in die sie gelegt wird; zurück nimmt die Zahl heraus, vom Board nehmen ändert nichts
     expect(text).toContain(
       'eine karte in „gespräch vereinbart“, „im geschäft“ oder „verloren“ zählt dort – am tag, an dem du sie hinlegst',
     )
     expect(text).toMatch(/karte zurück oder klickst auf „rückgängig“, ist die zahl wieder weg/)
-    expect(text).toContain('eine karte vom board zu nehmen ändert keine zahlen – außer direkt nach dem anlegen')
+    expect(text).toContain('„karte entfernen“ ändert keine zahlen – außer direkt nach dem anlegen')
     expect(text).toContain('die zahl gehört der person, der die karte gehört')
     expect(text).toContain('zahlen bis 24.11.2026 stammen aus dem alten crm')
   })
@@ -210,6 +245,9 @@ describe('Themen', () => {
 
   it('Team & Einstellungen nennt die fünf Bereiche, Archiv den gesicherten Stand', () => {
     const team = themaText(themaVon('team-einstellungen')!)
+    // je Person fünf Zahlen – eine je Liste des Boards
+    expect(team).toContain('eine karte mit fünf zahlen: so viele karten hat sie in jeder liste des boards')
+    expect(team).not.toMatch(/vier zahlen/)
     for (const b of ['profil', 'passcode', 'sperrliste', 'feiertage', 'export & backup']) expect(team).toContain(b)
     const archiv = themaText(themaVon('archiv')!)
     expect(themaVon('archiv')!.titel).toBe('Wo ist das alte CRM?')

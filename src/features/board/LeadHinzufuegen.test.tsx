@@ -2,6 +2,7 @@
 // Profil-Teil gekürzt, bevor das RPC crm.board_karte_anlegen gerufen wird. Was kein Profil-Link ist, steht sofort am Feld –
 // ohne Anfrage (vorher: „400 (Bad Request)“ in der Konsole). Nur erfundene Namen.
 // 01.12.2026: dazu das Follow-up – die Auswahl geht als Kalendertag (`p_followup`) an das RPC; „Keins“ schickt den Parameter nicht.
+// 03.12.2026: dazu „Angeschrieben am“ – der Tag im Feld geht als `p_angeschrieben` an das RPC (vorbelegt mit heute).
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -195,5 +196,95 @@ describe('Lead hinzufügen: Follow-up', () => {
     const telefon = zeigen()
     expect(wahl(telefon.d)).toHaveClass('grid!', 'grid-cols-2', 'w-full')
     expect(within(wahl(telefon.d)).getAllByRole('button')).toHaveLength(4)
+  })
+})
+
+// 03.12.2026 (Mike: „dass man eintragen kann, wann die Leads angeschrieben wurden“; danach zählen die KPIs)
+describe('Lead hinzufügen: Angeschrieben am', () => {
+  // Donnerstag, 3. Dezember 2026 – nur das Datum steht still
+  beforeEach(() => {
+    window.localStorage.clear()
+    vi.useFakeTimers({ now: new Date('2026-12-03T10:00:00+01:00'), toFake: ['Date'] })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+  const feld = (d: Dialog) => d.getByLabelText('Angeschrieben am')
+  /** Was beim RPC ankam – so, wie es über die Leitung geht (undefined fällt weg). */
+  const gesendet = () =>
+    JSON.parse(JSON.stringify(vi.mocked(supabase.rpc).mock.calls[0]![1])) as Record<string, unknown>
+
+  it('vorbelegt mit heute und höchstens heute; unverändert geht heute als p_angeschrieben mit', async () => {
+    const { d, onAngelegt } = zeigen()
+    expect(feld(d)).toHaveAttribute('type', 'date')
+    expect(feld(d)).toHaveValue('2026-12-03')
+    expect(feld(d)).toHaveAttribute('max', '2026-12-03')
+    ausfuellen(d, '')
+    hinzufuegen(d)
+    await waitFor(() => expect(onAngelegt).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(supabase.rpc).mock.calls[0]![0]).toBe('board_karte_anlegen')
+    expect(gesendet()).toMatchObject({ p_vorname: 'Max', p_nachname: 'Muster', p_angeschrieben: '2026-12-03' })
+  })
+
+  it.each(['2026-12-02', '2026-11-27', '2026-10-01'])(
+    'der Tag %s geht als p_angeschrieben an die Datenbank',
+    async (tag) => {
+      const { d, onAngelegt } = zeigen()
+      ausfuellen(d, '')
+      fireEvent.change(feld(d), { target: { value: tag } })
+      expect(feld(d)).toHaveValue(tag)
+      hinzufuegen(d)
+      await waitFor(() => expect(onAngelegt).toHaveBeenCalledTimes(1))
+      expect(gesendet()).toMatchObject({ p_angeschrieben: tag })
+      // das Follow-up hat damit nichts zu tun
+      expect(gesendet()).not.toHaveProperty('p_followup')
+      expect(d.queryByRole('alert')).toBeNull()
+    },
+  )
+
+  it('zusammen mit einem Follow-up: beide Tage gehen mit, das Follow-up zählt ab heute – nicht ab dem Tag des Anschreibens', async () => {
+    const { d, onAngelegt } = zeigen()
+    ausfuellen(d, '')
+    fireEvent.change(feld(d), { target: { value: '2026-11-27' } })
+    fireEvent.click(within(d.getByRole('group', { name: 'Follow-up' })).getByRole('button', { name: 'In 1 Woche' }))
+    hinzufuegen(d)
+    await waitFor(() => expect(onAngelegt).toHaveBeenCalledTimes(1))
+    expect(gesendet()).toMatchObject({ p_angeschrieben: '2026-11-27', p_followup: '2026-12-10' })
+  })
+
+  it.each([
+    ['', 'Bitte ein Datum wählen'],
+    ['2026-12-04', 'Der Tag des Anschreibens liegt in der Zukunft'],
+  ])('%j: der Fehler steht am Feld, die Datenbank wird nicht gefragt', (wert, text) => {
+    const { d, onAngelegt } = zeigen()
+    ausfuellen(d, '')
+    fireEvent.change(feld(d), { target: { value: wert } })
+    hinzufuegen(d)
+    expect(d.getByRole('alert')).toHaveTextContent(text)
+    expect(feld(d)).toHaveAttribute('aria-invalid', 'true')
+    expect(supabase.rpc).not.toHaveBeenCalled()
+    expect(onAngelegt).not.toHaveBeenCalled()
+  })
+
+  it('lehnt die Datenbank den Tag ab (ihre Uhr gilt), steht ihr Satz am Feld und der Dialog bleibt offen', async () => {
+    vi.mocked(supabase.rpc).mockResolvedValue({
+      data: null,
+      error: { code: 'P0001', message: 'Der Tag des Anschreibens liegt in der Zukunft' },
+    } as never)
+    const { d, onAngelegt } = zeigen()
+    ausfuellen(d, '')
+    hinzufuegen(d)
+    expect(await d.findByRole('alert')).toHaveTextContent('Der Tag des Anschreibens liegt in der Zukunft')
+    expect(feld(d)).toHaveAttribute('aria-invalid', 'true')
+    expect(feld(d)).toHaveValue('2026-12-03')
+    expect(onAngelegt).not.toHaveBeenCalled()
+  })
+
+  it('der Dialog scrollt in sich, wenn er auf einem kleinen Telefon höher ist als der Bildschirm', () => {
+    zeigen()
+    expect(screen.getByRole('dialog', { name: 'Lead hinzufügen' })).toHaveClass(
+      'max-h-[calc(100dvh-32px)]',
+      'overflow-y-auto',
+    )
   })
 })

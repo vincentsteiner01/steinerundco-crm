@@ -5,6 +5,9 @@
 // 26.11.2026: achtes Thema „KPIs“ – der Reiter ist zurück (verkleinert). Neuntes Thema „Ziele“ – der Reiter für OKR ist neu.
 // 01.12.2026: Die Knöpfe „Hat Interesse“/„Kein Interesse“ sind von den Karten verschwunden (Karten werden gezogen oder im
 // Lead-Blatt verschoben); neu ist das Follow-up an der Karte mit „Heute fällig“ und „Erledigt“.
+// 03.12.2026: fünfte Liste „Wiedervorlage“ (Follow-up in drei Monaten), Karten nach Fälligkeit sortiert, „Angeschrieben am“
+// (danach zählen die KPIs). „Leads“ ist dafür an anderer Stelle gestrafft: höchstens 180 Wörter und weiter eine Bildschirmseite
+// (gemessen bei 1440 × 900: der Text endet bei 887 px) – deshalb drei Schritte statt vier und ein Absatz zum Verschieben.
 // Nichts versprechen, was nicht gebaut ist. Auszeichnung: **betont** · [Link](/pfad) · {{geplant}} (markup.ts, Inline.tsx).
 // Jeder Link wird gegen die Routentabelle geprüft (links.test.ts).
 import type { PersonId } from '@/features/auth/personen'
@@ -63,44 +66,44 @@ export const THEMEN: readonly Thema[] = [
   {
     key: 'leads',
     titel: 'Leads',
-    kurz: 'Dein Board: vier Listen, jede Person eine Karte.',
+    kurz: 'Dein Board: fünf Listen, jede Person eine Karte.',
     stichworte:
-      'board trello karten liste anlegen neu verschieben ziehen rückgängig entfernen lead-blatt bearbeiten löschen filtern follow-up followup fällig erledigt nachfassen',
+      'board trello karten liste anlegen neu verschieben ziehen rückgängig entfernen lead-blatt bearbeiten löschen filtern follow-up followup fällig erledigt nachfassen wiedervorlage sortieren reihenfolge suchen',
     bloecke: [
       {
         art: 'absatz',
-        text: 'Die Listen: **Angeschrieben**, **Gespräch vereinbart**, **Im Geschäft**, **Verloren**.',
+        text: '**Angeschrieben**, **Gespräch vereinbart**, **Im Geschäft**, **Wiedervorlage**, **Verloren**.',
       },
       { art: 'zwischentitel', text: 'Karte hinzufügen' },
       {
         art: 'schritte',
         punkte: [
-          'Klick auf [Leads](/leads) und oben rechts auf den blauen Knopf „Lead hinzufügen“.',
+          'Klick auf [Leads](/leads) und oben rechts auf „Lead hinzufügen“.',
           'Namen und LinkedIn-Link eintragen. Zugehörigkeit und Follow-up wählen.',
-          'Klick auf „Hinzufügen“. Die Karte liegt jetzt in „Angeschrieben“.',
+          'Früher geschrieben? Trag bei „Angeschrieben am“ den Tag ein. Dann „Hinzufügen“.',
         ],
       },
       { art: 'zwischentitel', text: 'Karte verschieben' },
       {
         art: 'absatz',
-        text: 'Zieh die Karte in eine andere Liste. Oder klick sie an und wähl dort die Liste. Verklickt? Unten erscheint kurz „Rückgängig“.',
+        text: 'Zieh die Karte in eine andere Liste oder wähl die Liste in der Karte. Verklickt? Unten erscheint kurz „Rückgängig“. Keine Antwort? In „Wiedervorlage“ bekommt die Karte ein Follow-up in drei Monaten. Den Tag kannst du ändern.',
       },
       { art: 'zwischentitel', text: 'Follow-up' },
       {
         art: 'liste',
         punkte: [
-          'Das Follow-up ist der Tag, an dem du die Person noch einmal anschreibst. Es steht unter dem LinkedIn-Link.',
-          'Klick darauf und wähl: in 3 Tagen, in 1 Woche, in 2 Wochen oder ein Datum.',
-          'Oben zeigt „Heute fällig“, wer heute dran ist. Angeschrieben? Klick auf das Follow-up und auf „Erledigt“ – oder wähl den nächsten Tag.',
+          'Das Follow-up unter dem LinkedIn-Link ist der Tag, an dem du noch einmal schreibst.',
+          'Klick darauf und wähl: in 3 Tagen, 1 Woche, 2 Wochen, 3 Monaten oder ein Datum.',
+          'Jede Liste zeigt oben, wer zuerst dran ist.',
+          '„Heute fällig“ zeigt, wer heute dran ist. Angeschrieben? Wähl im Follow-up „Erledigt“ oder den nächsten Tag.',
         ],
       },
-      { art: 'zwischentitel', text: 'Karte finden und öffnen' },
+      { art: 'zwischentitel', text: 'Karte öffnen' },
       {
         art: 'liste',
         punkte: [
-          'Im Feld „Suchen“ tippst du Name oder Firma. Daneben wählst du eine Person.',
-          'Ein Klick auf die Karte öffnet sie: Name, Anrede, Firma, LinkedIn-Link, Zugehörigkeit, Liste, Follow-up, Notiz und E-Mail-Erlaubnis. Ändern, dann „Speichern“.',
-          '„Karte entfernen“ nimmt die Karte nur vom Board. Gelöscht wird nichts.',
+          'Ein Klick öffnet die Karte. Dort änderst du alles, auch „Angeschrieben am“. Dann „Speichern“.',
+          '„Karte entfernen“ nimmt sie nur vom Board. Gelöscht wird nichts.',
         ],
       },
     ],
@@ -273,7 +276,7 @@ export const THEMEN: readonly Thema[] = [
       {
         art: 'liste',
         punkte: [
-          'Oben steht „Meine Vernetzungen“. Dort trägst du einmal am Tag ein, wie viele du versendet hast und wie viele angenommen wurden.',
+          'Oben steht „Meine Vernetzungen“. Dort trägst du einmal am Tag ein: versendet und angenommen.',
           'Es gilt die Zahl des ganzen Tages. Neu eintragen ersetzt die alte Zahl.',
           'Mit „Gestern“ trägst du nach.',
         ],
@@ -282,8 +285,9 @@ export const THEMEN: readonly Thema[] = [
       {
         art: 'liste',
         punkte: [
-          'Karte anlegen zählt als Angeschrieben. Eine Karte in „Gespräch vereinbart“, „Im Geschäft“ oder „Verloren“ zählt dort – am Tag, an dem du sie hinlegst.',
-          'Schiebst du eine Karte zurück oder klickst auf „Rückgängig“, ist die Zahl wieder weg. Eine Karte vom Board zu nehmen ändert keine Zahlen – außer direkt nach dem Anlegen.',
+          'Jede Karte zählt als Angeschrieben – am Tag „Angeschrieben am“. Den änderst du in der Karte.',
+          'Eine Karte in „Gespräch vereinbart“, „Im Geschäft“ oder „Verloren“ zählt dort – am Tag, an dem du sie hinlegst.',
+          'Schiebst du eine Karte zurück oder klickst auf „Rückgängig“, ist die Zahl wieder weg. „Karte entfernen“ ändert keine Zahlen – außer direkt nach dem Anlegen.',
           'Die Zahl gehört der Person, der die Karte gehört.',
           'Zahlen bis 24.11.2026 stammen aus dem alten CRM.',
         ],
@@ -337,7 +341,7 @@ export const THEMEN: readonly Thema[] = [
       { art: 'zwischentitel', text: 'Team' },
       {
         art: 'absatz',
-        text: 'Klick auf [Team](/team). Für jede Person siehst du eine Karte mit vier Zahlen: so viele Karten hat sie in jeder Liste des Boards.',
+        text: 'Klick auf [Team](/team). Für jede Person siehst du eine Karte mit fünf Zahlen: so viele Karten hat sie in jeder Liste des Boards.',
       },
       { art: 'zwischentitel', text: 'Einstellungen' },
       {

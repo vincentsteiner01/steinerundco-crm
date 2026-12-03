@@ -1,5 +1,5 @@
-// Team (Route /team, Neustart 25.11.2026): je Person eine Karte mit Avatar und Name, darunter die Zahl ihrer Karten in den vier
-// Listen des Boards. Gezählt wird aus denselben Daten wie das Board (useBoardKarten, nach Zugehörigkeit) – die Zahlen stimmen
+// Team (Route /team, Neustart 25.11.2026): je Person eine Karte mit Avatar und Name, darunter die Zahl ihrer Karten in den fünf
+// Listen des Boards (seit 03.12.2026 mit „Wiedervorlage“). Gezählt wird aus denselben Daten wie das Board (useBoardKarten, nach Zugehörigkeit) – die Zahlen stimmen
 // deshalb immer mit /leads überein und laufen über Realtime mit. Bewusst nichts weiter: kein Zeitraum, keine Kennzahlen,
 // kein Protokoll, keine Links, keine Tasten.
 import { useId, useMemo } from 'react'
@@ -43,7 +43,7 @@ function PersonenKarte({ person, zahlen }: { person: TeamPerson; zahlen: Zahlen 
           {person.name}
         </h2>
       </div>
-      {/* Zwei Spalten für alle vier Zeilen (subgrid): die Zahlen stehen rechtsbündig untereinander, die Listennamen in einer Flucht */}
+      {/* Zwei Spalten für alle fünf Zeilen (subgrid): die Zahlen stehen rechtsbündig untereinander, die Listennamen in einer Flucht */}
       <ul className="mt-5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4">
         {BOARD_LISTEN.map((l) => (
           <li key={l.key} className="border-line col-span-2 grid grid-cols-subgrid items-baseline border-t py-3">

@@ -1,6 +1,6 @@
 // Team-Seite (25.11.2026, Neustart) mit den echten Daten-Hooks gegen einen gemockten Supabase-Client: je Person eine Karte in der
-// Reihenfolge Vincent · Mike, darunter vier Zahlen – Karten je Liste, gezählt nach Zugehörigkeit. Dazu leeres Board (überall 0),
-// Laden und Ladefehler mit „Erneut versuchen“. Nur erfundene Karten.
+// Reihenfolge Vincent · Mike, darunter fünf Zahlen – Karten je Liste, gezählt nach Zugehörigkeit (seit 03.12.2026 mit
+// „Wiedervorlage“). Dazu leeres Board (überall 0), Laden und Ladefehler mit „Erneut versuchen“. Nur erfundene Karten.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -21,7 +21,7 @@ const MITGLIEDER = [
   { id: V, display_name: 'Vincent', short_name: 'VS', email: 'vincent@beispiel.test' },
 ]
 const KAPUTT: Antwort = { data: null, error: { message: 'Verbindung unterbrochen', code: 'XX000' } }
-const NULLEN = ['0 Angeschrieben', '0 Gespräch vereinbart', '0 Im Geschäft', '0 Verloren']
+const NULLEN = ['0 Angeschrieben', '0 Gespräch vereinbart', '0 Im Geschäft', '0 Wiedervorlage', '0 Verloren']
 
 let nr = 0
 /** `anzahl` erfundene Karten einer Person in einer Liste. */
@@ -59,7 +59,7 @@ function zeigen() {
 
 const personen = () =>
   screen.queryAllByRole('region').map((r) => within(r).getByRole('heading', { level: 2 }).textContent)
-/** Die vier Zeilen einer Person als Text: „3 Angeschrieben“. */
+/** Die fünf Zeilen einer Person als Text: „3 Angeschrieben“. */
 const zeilen = (name: string) =>
   within(screen.getByRole('region', { name }))
     .getAllByRole('listitem')
@@ -86,6 +86,8 @@ describe('Team', () => {
         ...karten(V, 'verloren', 2),
         ...karten(M, 'angeschrieben', 1),
         ...karten(V, 'gespraech', 1),
+        ...karten(M, 'wiedervorlage', 6),
+        ...karten(V, 'wiedervorlage', 1),
       ],
       error: null,
     }
@@ -93,8 +95,21 @@ describe('Team', () => {
     await screen.findByRole('region', { name: 'Vincent' })
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Team')
     expect(personen()).toEqual(['Vincent', 'Mike'])
-    expect(zeilen('Vincent')).toEqual(['3 Angeschrieben', '1 Gespräch vereinbart', '0 Im Geschäft', '2 Verloren'])
-    expect(zeilen('Mike')).toEqual(['1 Angeschrieben', '0 Gespräch vereinbart', '4 Im Geschäft', '0 Verloren'])
+    // fünf Zeilen in der Reihenfolge des Boards – „Wiedervorlage“ vor „Verloren“
+    expect(zeilen('Vincent')).toEqual([
+      '3 Angeschrieben',
+      '1 Gespräch vereinbart',
+      '0 Im Geschäft',
+      '1 Wiedervorlage',
+      '2 Verloren',
+    ])
+    expect(zeilen('Mike')).toEqual([
+      '1 Angeschrieben',
+      '0 Gespräch vereinbart',
+      '4 Im Geschäft',
+      '6 Wiedervorlage',
+      '0 Verloren',
+    ])
   })
 
   it('zeigt nur Personen und Zahlen: keine Links, keine Knöpfe, kein Zeitraum', async () => {
@@ -119,7 +134,13 @@ describe('Team', () => {
     zeigen()
     await screen.findByRole('region', { name: 'Vincent' })
     expect(zeilen('Vincent')).toEqual(NULLEN)
-    expect(zeilen('Mike')).toEqual(['0 Angeschrieben', '1 Gespräch vereinbart', '0 Im Geschäft', '0 Verloren'])
+    expect(zeilen('Mike')).toEqual([
+      '0 Angeschrieben',
+      '1 Gespräch vereinbart',
+      '0 Im Geschäft',
+      '0 Wiedervorlage',
+      '0 Verloren',
+    ])
   })
 
   it('leeres Board: beide Personen stehen da, überall 0', async () => {
@@ -145,7 +166,13 @@ describe('Team', () => {
     zeigen()
     await screen.findByRole('region', { name: 'Zoe' })
     expect(personen()).toEqual(['Vincent', 'Mike', 'Anton', 'Zoe'])
-    expect(zeilen('Zoe')).toEqual(['0 Angeschrieben', '0 Gespräch vereinbart', '5 Im Geschäft', '0 Verloren'])
+    expect(zeilen('Zoe')).toEqual([
+      '0 Angeschrieben',
+      '0 Gespräch vereinbart',
+      '5 Im Geschäft',
+      '0 Wiedervorlage',
+      '0 Verloren',
+    ])
   })
 
   it('Laden: ruhiger Platzhalter, noch keine Karten und keine falschen Nullen', async () => {
@@ -167,7 +194,13 @@ describe('Team', () => {
     tabellen.leads = { data: karten(M, 'verloren', 2), error: null }
     fireEvent.click(screen.getByRole('button', { name: 'Erneut versuchen' }))
     await screen.findByRole('region', { name: 'Mike' })
-    expect(zeilen('Mike')).toEqual(['0 Angeschrieben', '0 Gespräch vereinbart', '0 Im Geschäft', '2 Verloren'])
+    expect(zeilen('Mike')).toEqual([
+      '0 Angeschrieben',
+      '0 Gespräch vereinbart',
+      '0 Im Geschäft',
+      '0 Wiedervorlage',
+      '2 Verloren',
+    ])
     expect(screen.queryByRole('alert')).toBeNull()
     // nur das Gescheiterte wird neu geladen
     expect(aufrufe('leads')).toBe(2)
@@ -184,7 +217,13 @@ describe('Team', () => {
     tabellen.members = { data: MITGLIEDER, error: null }
     fireEvent.click(screen.getByRole('button', { name: 'Erneut versuchen' }))
     await screen.findByRole('region', { name: 'Vincent' })
-    expect(zeilen('Vincent')).toEqual(['0 Angeschrieben', '1 Gespräch vereinbart', '0 Im Geschäft', '0 Verloren'])
+    expect(zeilen('Vincent')).toEqual([
+      '0 Angeschrieben',
+      '1 Gespräch vereinbart',
+      '0 Im Geschäft',
+      '0 Wiedervorlage',
+      '0 Verloren',
+    ])
     expect(aufrufe('members')).toBe(2)
     expect(aufrufe('leads')).toBe(1)
   })
@@ -197,7 +236,13 @@ describe('Team', () => {
     tabellen.leads = KAPUTT
     await act(() => qc.refetchQueries({ queryKey: BOARD_KEY }))
     await waitFor(() => expect(qc.getQueryState(BOARD_KEY)?.status).toBe('error'))
-    expect(zeilen('Vincent')).toEqual(['7 Angeschrieben', '0 Gespräch vereinbart', '0 Im Geschäft', '0 Verloren'])
+    expect(zeilen('Vincent')).toEqual([
+      '7 Angeschrieben',
+      '0 Gespräch vereinbart',
+      '0 Im Geschäft',
+      '0 Wiedervorlage',
+      '0 Verloren',
+    ])
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
@@ -211,7 +256,13 @@ describe('Team', () => {
     tabellen.leads = { data: [...karten(V, 'angeschrieben', 1), ...karten(V, 'gespraech', 1)], error: null }
     await act(() => qc.invalidateQueries({ queryKey: ['leads'] }))
     await waitFor(() =>
-      expect(zeilen('Vincent')).toEqual(['1 Angeschrieben', '1 Gespräch vereinbart', '0 Im Geschäft', '0 Verloren']),
+      expect(zeilen('Vincent')).toEqual([
+        '1 Angeschrieben',
+        '1 Gespräch vereinbart',
+        '0 Im Geschäft',
+        '0 Wiedervorlage',
+        '0 Verloren',
+      ]),
     )
   })
 })

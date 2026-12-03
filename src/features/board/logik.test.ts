@@ -1,13 +1,14 @@
-// Board (25.11.2026): die vier Listen, Suche/Filter, Aufteilung, Ziehen, Lead-Blatt-Patch, Anrede aus dem Vornamen.
+// Board (25.11.2026): die Listen, Suche/Filter, Aufteilung, Ziehen, Lead-Blatt-Patch, Anrede aus dem Vornamen.
 // 01.12.2026: Die Knöpfe je Liste sind entfallen (Karten werden gezogen oder im Lead-Blatt verschoben); neu ist das Follow-up im
 // Lead-Blatt-Patch. Den Satz auf der Karte und die Fälligkeit prüft followup.test.ts. Nur erfundene Namen.
+// 03.12.2026: fünfte Liste „Wiedervorlage“ und die Reihenfolge nach Fälligkeit des Follow-ups (`nachFaelligkeit`).
 import { describe, expect, it } from 'vitest'
 import type { BoardKarte } from '@/data/board'
 import { anredeAusVorname } from '@/lib/vornamen'
 import { blattPatch, blattWerte, followupMoeglich, pruefeBlatt } from './blatt'
 import * as listen from './listen'
 import { BOARD_LISTEN, istBoardListe, listenTitel, type BoardListe } from './listen'
-import { ALLE, filtereKarten, kartenName, nachListen, sortiereMitglieder } from './logik'
+import { ALLE, filtereKarten, kartenName, nachFaelligkeit, nachListen, sortiereMitglieder } from './logik'
 import { darfZiehen, zielListe } from './ziehen'
 
 const V = 'member-v'
@@ -31,15 +32,25 @@ function karte(id: string, liste: BoardListe, patch: Partial<BoardKarte> = {}): 
 }
 
 describe('Listen', () => {
-  it('vier Listen in der Reihenfolge des Auftrags', () => {
+  it('fünf Listen in der Reihenfolge des Auftrags – „Wiedervorlage“ steht vor „Verloren“', () => {
     expect(BOARD_LISTEN.map((l) => l.titel)).toEqual([
       'Angeschrieben',
       'Gespräch vereinbart',
       'Im Geschäft',
+      'Wiedervorlage',
       'Verloren',
     ])
+    expect(BOARD_LISTEN.map((l) => l.key)).toEqual([
+      'angeschrieben',
+      'gespraech',
+      'im_geschaeft',
+      'wiedervorlage',
+      'verloren',
+    ])
     expect(listenTitel('gespraech')).toBe('Gespräch vereinbart')
+    expect(listenTitel('wiedervorlage')).toBe('Wiedervorlage')
     expect(istBoardListe('im_geschaeft')).toBe(true)
+    expect(istBoardListe('wiedervorlage')).toBe(true)
     expect(istBoardListe('kunde')).toBe(false)
     expect(istBoardListe(null)).toBe(false)
   })
@@ -86,7 +97,10 @@ describe('Suche und Personen-Filter', () => {
     expect(l.angeschrieben.map((k) => k.id)).toEqual(['neu', 'alt'])
     expect(l.gespraech).toEqual([])
     expect(l.im_geschaeft.map((k) => k.id)).toEqual(['x'])
+    expect(l.wiedervorlage).toEqual([])
     expect(l.verloren).toEqual([])
+    expect(Object.keys(l)).toEqual(['angeschrieben', 'gespraech', 'im_geschaeft', 'wiedervorlage', 'verloren'])
+    expect(nachListen([karte('w', 'wiedervorlage')]).wiedervorlage.map((k) => k.id)).toEqual(['w'])
   })
 
   it('Name auf der Karte: full_name, sonst Vor- und Nachname, sonst „Ohne Namen“', () => {
@@ -105,9 +119,87 @@ describe('Suche und Personen-Filter', () => {
   })
 })
 
+// 03.12.2026 (Mike: „Leads am besten nach Follow-up-Fälligkeit sortieren“; Vincent: in jeder Liste)
+describe('Reihenfolge nach Fälligkeit', () => {
+  const mit = (id: string, am: string | null, liste: BoardListe = 'angeschrieben') =>
+    karte(id, liste, { board_followup_am: am })
+  const ids = (karten: BoardKarte[]) => nachFaelligkeit(karten).map((k) => k.id)
+
+  it('zuerst die Karten mit Follow-up, das früheste oben: überfällig, heute, die kommenden – dann die ohne', () => {
+    // geliefert wie aus der Daten-Schicht: zuletzt hineingekommen oben, ohne Blick aufs Follow-up
+    expect(
+      ids([
+        mit('ohne-1', null),
+        mit('in-2-wochen', '2026-12-15'),
+        mit('heute', '2026-12-01'),
+        mit('ohne-2', null),
+        mit('ueberfaellig', '2026-11-20'),
+        mit('morgen', '2026-12-02'),
+        mit('in-3-monaten', '2027-03-01'),
+        mit('gestern', '2026-11-30'),
+      ]),
+    ).toEqual(['ueberfaellig', 'gestern', 'heute', 'morgen', 'in-2-wochen', 'in-3-monaten', 'ohne-1', 'ohne-2'])
+  })
+
+  it('gleicher Tag: die gelieferte Reihenfolge bleibt', () => {
+    expect(
+      ids([mit('c', '2026-12-04'), mit('a', '2026-12-04'), mit('b', '2026-12-01'), mit('d', '2026-12-04')]),
+    ).toEqual(['b', 'c', 'a', 'd'])
+  })
+
+  it('ohne Follow-up: alles bleibt, wie es geliefert wurde (zuletzt hineingekommen oben)', () => {
+    expect(ids([mit('neu', null), mit('mittel', null), mit('alt', null)])).toEqual(['neu', 'mittel', 'alt'])
+    expect(ids([])).toEqual([])
+    expect(ids([mit('einzige', null)])).toEqual(['einzige'])
+  })
+
+  it('über den Jahreswechsel: 2026 steht vor 2027', () => {
+    expect(ids([mit('januar', '2027-01-04'), mit('dezember', '2026-12-28')])).toEqual(['dezember', 'januar'])
+  })
+
+  it('was kein Kalendertag ist, zählt wie kein Follow-up', () => {
+    expect(ids([mit('kaputt', 'bald'), mit('leer', ''), mit('tag', '2026-12-08'), mit('ohne', null)])).toEqual([
+      'tag',
+      'kaputt',
+      'leer',
+      'ohne',
+    ])
+  })
+
+  it('verändert die gelieferte Liste nicht', () => {
+    const karten = [mit('b', null), mit('a', '2026-12-01')]
+    const vorher = [...karten]
+    expect(nachFaelligkeit(karten)).not.toBe(karten)
+    expect(karten).toEqual(vorher)
+  })
+
+  it('gilt in jeder Liste: erst sortieren, dann aufteilen', () => {
+    const l = nachListen(
+      nachFaelligkeit([
+        mit('a-ohne', null, 'angeschrieben'),
+        mit('w-spaet', '2027-03-03', 'wiedervorlage'),
+        mit('g-ohne', null, 'gespraech'),
+        mit('a-heute', '2026-12-01', 'angeschrieben'),
+        mit('v-ohne', null, 'verloren'),
+        mit('w-frueh', '2027-02-01', 'wiedervorlage'),
+        mit('g-morgen', '2026-12-02', 'gespraech'),
+        mit('i-ueberfaellig', '2026-11-27', 'im_geschaeft'),
+        mit('v-woche', '2026-12-08', 'verloren'),
+        mit('i-ohne', null, 'im_geschaeft'),
+      ]),
+    )
+    expect(l.angeschrieben.map((k) => k.id)).toEqual(['a-heute', 'a-ohne'])
+    expect(l.gespraech.map((k) => k.id)).toEqual(['g-morgen', 'g-ohne'])
+    expect(l.im_geschaeft.map((k) => k.id)).toEqual(['i-ueberfaellig', 'i-ohne'])
+    expect(l.wiedervorlage.map((k) => k.id)).toEqual(['w-frueh', 'w-spaet'])
+    expect(l.verloren.map((k) => k.id)).toEqual(['v-woche', 'v-ohne'])
+  })
+})
+
 describe('Ziehen', () => {
-  it('Ziel ist nur eine der vier Listen', () => {
+  it('Ziel ist nur eine der fünf Listen', () => {
     expect(zielListe({ over: { id: 'verloren' } } as Parameters<typeof zielListe>[0])).toBe('verloren')
+    expect(zielListe({ over: { id: 'wiedervorlage' } } as Parameters<typeof zielListe>[0])).toBe('wiedervorlage')
     expect(zielListe({ over: { id: 'irgendwas' } } as Parameters<typeof zielListe>[0])).toBeNull()
     expect(zielListe({ over: null })).toBeNull()
   })

@@ -1,14 +1,15 @@
 // Follow-up-Zeile der Karte (01.12.2026, Mike: „Unter dem LinkedIn-Profil würde ich das Follow-up hinschreiben … und einfach die
 // Möglichkeit geben, Follow-ups einzutragen“). Ein Knopf über die Kartenbreite: leise „Follow-up eintragen“, sonst der Satz mit
 // dem Tag – heute fällig in der Signalfarbe, überfällig in Orange. Ein Klick öffnet ein kleines Popover mit großen Flächen:
-// drei schnelle Tage, ein Datum und – wenn eines eingetragen ist – „Erledigt“. Jede Wahl schließt das Popover.
+// drei schnelle Tage, „In 3 Monaten“ (03.12.2026, der Tag der Liste „Wiedervorlage“), ein Datum und – wenn eines eingetragen
+// ist – „Erledigt“. Jede Wahl schließt das Popover.
 import { Check } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { cn } from '@/components/ui/cn'
 import { Input } from '@/components/ui/Input'
 import { Popover } from '@/components/ui/Popover'
 import { istTag, type Tag } from '@/lib/zeit'
-import { FOLLOWUP_SCHNELL, followupStand, followupTag, followupText, type FollowupStand } from './followup'
+import { FOLLOWUP_FLAECHEN, followupStand, followupText, type FollowupStand } from './followup'
 
 const AUSSEHEN: Record<FollowupStand, string> = {
   keins: 'text-ink-3 hover:bg-surface-hover hover:text-ink',
@@ -101,14 +102,9 @@ export function FollowupKnopf({ am, heute, onSetzen }: Props) {
         <p id={titelId} className="text-small text-ink-2 px-3 pt-1.5 pb-1 font-medium">
           Follow-up
         </p>
-        {FOLLOWUP_SCHNELL.map((s) => (
-          <button
-            key={s.key}
-            type="button"
-            className={cn(FLAECHE, 'text-ink')}
-            onClick={() => waehle(followupTag(heute, s.tage))}
-          >
-            {s.label}
+        {FOLLOWUP_FLAECHEN.map((f) => (
+          <button key={f.key} type="button" className={cn(FLAECHE, 'text-ink')} onClick={() => waehle(f.tag(heute))}>
+            {f.label}
           </button>
         ))}
         <div className="px-1 py-1">

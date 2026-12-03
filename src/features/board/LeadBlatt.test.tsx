@@ -1,9 +1,11 @@
 // Lead-Blatt (25.11.2026) mit gemockten Daten-Hooks: Felder, Speichern (nur Geändertes), alte Leads ohne Liste, „Karte entfernen“
 // mit Rückgängig, E-Mail-Bereich (Adresse, Erlaubnis, Widerspruch, Einzelmail), Rückfrage vor dem Verwerfen ungespeicherter
 // Änderungen (auch über die Zurück-Taste), ruhiger Kopf ohne Tastenhinweis. Nur erfundene Namen.
-// 01.12.2026: Feld „Follow-up“ (Datum, drei schnelle Flächen, „Kein Follow-up“) – nur für Karten auf dem Board.
+// 01.12.2026: Feld „Follow-up“ (Datum, schnelle Flächen, „Kein Follow-up“) – nur für Karten auf dem Board.
+// 03.12.2026: fünf Listen (mit „Wiedervorlage“: das Follow-up-Feld zeigt gleich den Tag in drei Monaten), die Fläche
+// „In 3 Monaten“ und das Feld „Angeschrieben am“ (höchstens heute, nie leer; gespeichert wird nur, was geändert ist).
 // Das Blatt hält Navigationen über `useBlocker` an – das braucht einen Data-Router (createMemoryRouter), kein MemoryRouter.
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -112,6 +114,7 @@ function lead(patch: Partial<Lead> = {}): Lead {
     email: null,
     board_liste: 'angeschrieben',
     board_seit: SEIT,
+    board_angeschrieben_am: '2026-11-25',
     ...patch,
   })
 }
@@ -181,7 +184,7 @@ beforeEach(() => {
 })
 
 describe('Lead-Blatt', () => {
-  it('zeigt die Felder des Leads: Name, Anrede, Firma, Link, Zugehörigkeit, Liste, Follow-up, Notiz', () => {
+  it('zeigt die Felder des Leads: Name, Anrede, Firma, Link, Zugehörigkeit, Liste, Angeschrieben am, Follow-up, Notiz', () => {
     const { blatt } = zeigen(lead({ company_name: 'Muster Solar GmbH', notes: 'Ruft Dienstag zurück' }))
     expect(screen.getByRole('dialog', { name: 'Petra Probelauf' })).toBeInTheDocument()
     expect(blatt.getByLabelText('Vorname')).toHaveValue('Petra')
@@ -201,9 +204,22 @@ describe('Lead-Blatt', () => {
       within(blatt.getByRole('group', { name: 'Liste' }))
         .getAllByRole('button')
         .map((b) => b.textContent),
-    ).toEqual(['Angeschrieben', 'Gespräch vereinbart', 'Im Geschäft', 'Verloren'])
+    ).toEqual(['Angeschrieben', 'Gespräch vereinbart', 'Im Geschäft', 'Wiedervorlage', 'Verloren'])
     expect(gewaehlt(blatt.getByRole('group', { name: 'Liste' }))).toEqual(['Angeschrieben'])
+    expect(blatt.getByLabelText('Angeschrieben am')).toHaveValue('2026-11-25')
     expect(blatt.getByLabelText('Follow-up')).toHaveValue('')
+  })
+
+  // Fünf Listentitel passen nicht in eine Zeile – auch nicht im 440 px breiten Blatt
+  it('„Liste“: fünf Möglichkeiten in zwei Spalten, die fünfte reicht über beide – am Telefon wie am Schreibtisch', () => {
+    const { blatt } = zeigen(lead())
+    const gruppe = blatt.getByRole('group', { name: 'Liste' })
+    expect(within(gruppe).getAllByRole('button')).toHaveLength(5)
+    expect(gruppe).toHaveClass('grid!', 'grid-cols-2', 'w-full', 'h-auto!')
+    expect(gruppe).toHaveClass('[&>button:last-child:nth-child(odd)]:col-span-2')
+    // jede Fläche 40 px hoch, der Text mittig
+    expect(gruppe).toHaveClass('[&>button]:h-10', '[&>button]:justify-center')
+    expect(gruppe.lastElementChild).toHaveTextContent('Verloren')
   })
 
   // 26.11.2026: der benutzte Leitfaden lässt sich im Blatt nachtragen und ändern
@@ -269,7 +285,7 @@ describe('Lead-Blatt', () => {
       fireEvent.click(within(flaechen(blatt)).getByRole('button', { name }))
     const speichern = (blatt: Blatt) => fireEvent.click(blatt.getByRole('button', { name: 'Speichern' }))
 
-    it('Datumsfeld ab heute, darunter drei schnelle Flächen und „Kein Follow-up“; ohne Eintrag ist „Kein Follow-up“ gewählt', () => {
+    it('Datumsfeld ab heute, darunter vier schnelle Flächen und „Kein Follow-up“; ohne Eintrag ist „Kein Follow-up“ gewählt', () => {
       const { blatt } = zeigen(lead())
       expect(datum(blatt)).toHaveAttribute('type', 'date')
       expect(datum(blatt)).toHaveAttribute('min', '2026-12-01')
@@ -278,10 +294,10 @@ describe('Lead-Blatt', () => {
         within(flaechen(blatt))
           .getAllByRole('button')
           .map((b) => b.textContent),
-      ).toEqual(['In 3 Tagen', 'In 1 Woche', 'In 2 Wochen', 'Kein Follow-up'])
+      ).toEqual(['In 3 Tagen', 'In 1 Woche', 'In 2 Wochen', 'In 3 Monaten', 'Kein Follow-up'])
       expect(gewaehlt(flaechen(blatt))).toEqual(['Kein Follow-up'])
-      // 2 × 2 wie die Listen darüber – vier Flächen passen am Telefon nicht in eine Zeile
-      expect(flaechen(blatt)).toHaveClass('grid-cols-2')
+      // zwei Spalten wie die Listen darüber: die vier Tage als 2 × 2, „Kein Follow-up“ darunter über beide Spalten
+      expect(flaechen(blatt)).toHaveClass('grid-cols-2', '[&>button:last-child:nth-child(odd)]:col-span-2')
       // steht zwischen „Liste“ und „Notiz“
       const danach = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
       expect(danach(blatt.getByRole('group', { name: 'Liste' }), datum(blatt))).toBe(true)
@@ -308,10 +324,14 @@ describe('Lead-Blatt', () => {
       ['In 3 Tagen', '2026-12-04'],
       ['In 1 Woche', '2026-12-08'],
       ['In 2 Wochen', '2026-12-15'],
+      // Dienstag 01.12.2026 + 3 Monate = Montag 01.03.2027
+      ['In 3 Monaten', '2027-03-01'],
     ])('„%s“ ergibt den %s', (name, tag) => {
       const l = lead()
       const { blatt } = zeigen(l)
       waehle(blatt, name)
+      expect(datum(blatt)).toHaveValue(tag)
+      expect(gewaehlt(flaechen(blatt))).toEqual([name])
       speichern(blatt)
       expect(m.speichern.mock.calls[0]![0]).toEqual({ id: l.id, patch: { board_followup_am: tag } })
     })
@@ -455,6 +475,290 @@ describe('Lead-Blatt', () => {
         seit: SEIT,
         followupAm: '2026-12-08',
       })
+    })
+  })
+
+  // 03.12.2026 (Mike: „Für diejenigen, die einfach nicht geantwortet haben und denen wir Monate später nochmal schreiben
+  // können“; Vincent: „3 Monate als Standard reichen; man sollte es aber auch flexibel selbst datumsgenau entscheiden können“)
+  describe('Wiedervorlage', () => {
+    // Dienstag, 1. Dezember 2026 – in drei Monaten ist Montag, der 1. März 2027. Nur das Datum steht still.
+    beforeEach(() => {
+      vi.useFakeTimers({ now: new Date('2026-12-01T10:00:00+01:00'), toFake: ['Date'] })
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+    type Blatt = ReturnType<typeof zeigen>['blatt']
+    const datum = (blatt: Blatt) => blatt.getByLabelText('Follow-up')
+    const flaechen = (blatt: Blatt) => blatt.getByRole('group', { name: 'Follow-up wählen' })
+    const liste = (blatt: Blatt, name: string) =>
+      fireEvent.click(within(blatt.getByRole('group', { name: 'Liste' })).getByRole('button', { name }))
+    const speichern = (blatt: Blatt) => fireEvent.click(blatt.getByRole('button', { name: 'Speichern' }))
+
+    it('„Wiedervorlage“ gewählt: das Follow-up zeigt gleich den Tag in drei Monaten; gespeichert wird nur die Liste – den Tag setzt der Server', () => {
+      const l = lead()
+      const { blatt, onClose } = zeigen(l)
+      expect(datum(blatt)).toHaveValue('')
+      liste(blatt, 'Wiedervorlage')
+      expect(gewaehlt(blatt.getByRole('group', { name: 'Liste' }))).toEqual(['Wiedervorlage'])
+      expect(datum(blatt)).toHaveValue('2027-03-01')
+      expect(gewaehlt(flaechen(blatt))).toEqual(['In 3 Monaten'])
+      speichern(blatt)
+      expect(m.speichern).toHaveBeenCalledTimes(1)
+      expect(m.speichern.mock.calls[0]![0]).toEqual({ id: l.id, patch: { board_liste: 'wiedervorlage' } })
+      expect(onClose).toHaveBeenCalledTimes(1)
+    })
+
+    it('ein früheres Follow-up weicht dem Tag in drei Monaten, ein späteres bleibt stehen', () => {
+      const frueh = zeigen(lead({ board_followup_am: '2026-12-08' }))
+      liste(frueh.blatt, 'Wiedervorlage')
+      expect(datum(frueh.blatt)).toHaveValue('2027-03-01')
+      cleanup()
+      const spaet = zeigen(lead({ board_followup_am: '2027-06-01' }))
+      liste(spaet.blatt, 'Wiedervorlage')
+      expect(datum(spaet.blatt)).toHaveValue('2027-06-01')
+      expect(gewaehlt(flaechen(spaet.blatt))).toEqual([])
+    })
+
+    it('datumsgenau: ein eigener Tag im Blatt geht vor – er wird mit der Liste gespeichert', () => {
+      const l = lead({ board_followup_am: '2026-12-08' })
+      const { blatt } = zeigen(l)
+      liste(blatt, 'Wiedervorlage')
+      fireEvent.change(datum(blatt), { target: { value: '2027-04-15' } })
+      expect(datum(blatt)).toHaveValue('2027-04-15')
+      expect(gewaehlt(flaechen(blatt))).toEqual([])
+      speichern(blatt)
+      expect(m.speichern.mock.calls[0]![0]).toEqual({
+        id: l.id,
+        patch: { board_liste: 'wiedervorlage', board_followup_am: '2027-04-15' },
+      })
+    })
+
+    it('auch ein früher Tag darf es sein, wenn man ihn selbst wählt', () => {
+      const l = lead()
+      const { blatt } = zeigen(l)
+      liste(blatt, 'Wiedervorlage')
+      fireEvent.click(within(flaechen(blatt)).getByRole('button', { name: 'In 2 Wochen' }))
+      expect(datum(blatt)).toHaveValue('2026-12-15')
+      speichern(blatt)
+      expect(m.speichern.mock.calls[0]![0]).toEqual({
+        id: l.id,
+        patch: { board_liste: 'wiedervorlage', board_followup_am: '2026-12-15' },
+      })
+    })
+
+    it('doch eine andere Liste gewählt: das Follow-up steht wieder da wie vorher', () => {
+      const l = lead({ board_followup_am: '2026-12-08' })
+      const { blatt } = zeigen(l)
+      liste(blatt, 'Wiedervorlage')
+      expect(datum(blatt)).toHaveValue('2027-03-01')
+      liste(blatt, 'Gespräch vereinbart')
+      expect(datum(blatt)).toHaveValue('2026-12-08')
+      speichern(blatt)
+      expect(m.speichern.mock.calls[0]![0]).toEqual({ id: l.id, patch: { board_liste: 'gespraech' } })
+    })
+
+    it('alter Lead ohne Liste kommt direkt in die Wiedervorlage: Tag in drei Monaten, gespeichert wird nur die Liste', () => {
+      const l = lead({ board_liste: null, board_seit: null, board_angeschrieben_am: null })
+      const { blatt } = zeigen(l, '/email')
+      expect(blatt.queryByLabelText('Follow-up')).toBeNull()
+      liste(blatt, 'Wiedervorlage')
+      expect(datum(blatt)).toHaveValue('2027-03-01')
+      speichern(blatt)
+      expect(m.speichern.mock.calls[0]![0]).toEqual({ id: l.id, patch: { board_liste: 'wiedervorlage' } })
+    })
+
+    it('liegt die Karte schon dort, zeigt das Feld ihren Tag; ändern speichert nur das Follow-up', () => {
+      const l = lead({ board_liste: 'wiedervorlage', board_followup_am: '2027-02-01' })
+      const { blatt } = zeigen(l)
+      expect(gewaehlt(blatt.getByRole('group', { name: 'Liste' }))).toEqual(['Wiedervorlage'])
+      expect(datum(blatt)).toHaveValue('2027-02-01')
+      expect(gewaehlt(flaechen(blatt))).toEqual([])
+      fireEvent.change(datum(blatt), { target: { value: '2027-05-03' } })
+      speichern(blatt)
+      expect(m.speichern.mock.calls[0]![0]).toEqual({ id: l.id, patch: { board_followup_am: '2027-05-03' } })
+    })
+
+    it('liegt die Karte schon dort, lässt sich das Follow-up auch leeren oder neu auf „In 3 Monaten“ stellen', () => {
+      const l = lead({ board_liste: 'wiedervorlage', board_followup_am: '2027-02-01' })
+      const { blatt } = zeigen(l)
+      fireEvent.click(within(flaechen(blatt)).getByRole('button', { name: 'Kein Follow-up' }))
+      expect(datum(blatt)).toHaveValue('')
+      expect(gewaehlt(flaechen(blatt))).toEqual(['Kein Follow-up'])
+      fireEvent.click(within(flaechen(blatt)).getByRole('button', { name: 'In 3 Monaten' }))
+      expect(datum(blatt)).toHaveValue('2027-03-01')
+      speichern(blatt)
+      expect(m.speichern.mock.calls[0]![0]).toEqual({ id: l.id, patch: { board_followup_am: '2027-03-01' } })
+    })
+
+    it('aus der Wiedervorlage in eine andere Liste: das Follow-up bleibt, wie es ist', () => {
+      const l = lead({ board_liste: 'wiedervorlage', board_followup_am: '2027-02-01' })
+      const { blatt } = zeigen(l)
+      liste(blatt, 'Gespräch vereinbart')
+      expect(datum(blatt)).toHaveValue('2027-02-01')
+      speichern(blatt)
+      expect(m.speichern.mock.calls[0]![0]).toEqual({ id: l.id, patch: { board_liste: 'gespraech' } })
+    })
+  })
+
+  // 03.12.2026 (Mike: „dass man eintragen kann, wann die Leads angeschrieben wurden … volle Kontrolle … was in den KPIs
+  // steht“; Vincent: „Auch nachträglich änderbar.“)
+  describe('Angeschrieben am', () => {
+    // Dienstag, 1. Dezember 2026 – nur das Datum steht still
+    beforeEach(() => {
+      vi.useFakeTimers({ now: new Date('2026-12-01T10:00:00+01:00'), toFake: ['Date'] })
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+    type Blatt = ReturnType<typeof zeigen>['blatt']
+    const feld = (blatt: Blatt) => blatt.getByLabelText('Angeschrieben am')
+    const speichern = (blatt: Blatt) => fireEvent.click(blatt.getByRole('button', { name: 'Speichern' }))
+    const danach = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+
+    it('Datumsfeld mit dem Tag der Karte, höchstens heute; steht zwischen „Liste“ und „Follow-up“', () => {
+      const { blatt } = zeigen(lead())
+      expect(feld(blatt)).toHaveAttribute('type', 'date')
+      expect(feld(blatt)).toHaveValue('2026-11-25')
+      expect(feld(blatt)).toHaveAttribute('max', '2026-12-01')
+      expect(feld(blatt)).not.toHaveAttribute('min')
+      expect(feld(blatt).parentElement).toHaveClass('h-11')
+      expect(danach(blatt.getByRole('group', { name: 'Liste' }), feld(blatt))).toBe(true)
+      expect(danach(feld(blatt), blatt.getByLabelText('Follow-up'))).toBe(true)
+      expect(blatt.queryByRole('alert')).toBeNull()
+    })
+
+    it('nachträglich ändern speichert nur dieses Feld', () => {
+      const l = lead()
+      const { blatt, onClose } = zeigen(l)
+      fireEvent.change(feld(blatt), { target: { value: '2026-11-20' } })
+      expect(feld(blatt)).toHaveValue('2026-11-20')
+      speichern(blatt)
+      expect(m.speichern).toHaveBeenCalledTimes(1)
+      expect(m.speichern.mock.calls[0]![0]).toEqual({ id: l.id, patch: { board_angeschrieben_am: '2026-11-20' } })
+      expect(m.toast).toHaveBeenCalledWith('Gespeichert.')
+      expect(onClose).toHaveBeenCalledTimes(1)
+    })
+
+    it('heute geht; wieder auf den alten Tag gestellt ist keine Änderung', () => {
+      const l = lead()
+      const { blatt, onClose } = zeigen(l)
+      fireEvent.change(feld(blatt), { target: { value: '2026-12-01' } })
+      fireEvent.change(feld(blatt), { target: { value: '2026-11-25' } })
+      speichern(blatt)
+      expect(m.speichern).not.toHaveBeenCalled()
+      expect(onClose).toHaveBeenCalledTimes(1)
+      cleanup()
+      const zweites = zeigen(l)
+      fireEvent.change(feld(zweites.blatt), { target: { value: '2026-12-01' } })
+      speichern(zweites.blatt)
+      expect(m.speichern.mock.calls[0]![0]).toEqual({ id: l.id, patch: { board_angeschrieben_am: '2026-12-01' } })
+    })
+
+    it('leer wird abgelehnt: „Bitte ein Datum wählen“ steht am Feld, gespeichert wird nichts, das Blatt bleibt offen', () => {
+      const { blatt, onClose } = zeigen(lead())
+      fireEvent.change(feld(blatt), { target: { value: '' } })
+      expect(feld(blatt)).toHaveValue('')
+      // erst beim Speichern, nicht schon beim Leeren
+      expect(blatt.queryByRole('alert')).toBeNull()
+      speichern(blatt)
+      expect(blatt.getByRole('alert')).toHaveTextContent(/^Bitte ein Datum wählen$/)
+      expect(feld(blatt)).toHaveAttribute('aria-invalid', 'true')
+      expect(feld(blatt)).toHaveAccessibleDescription('Bitte ein Datum wählen')
+      expect(m.speichern).not.toHaveBeenCalled()
+      expect(onClose).not.toHaveBeenCalled()
+      // ein Datum gewählt: der Fehler ist weg, es wird gespeichert
+      fireEvent.change(feld(blatt), { target: { value: '2026-11-30' } })
+      expect(blatt.queryByRole('alert')).toBeNull()
+      speichern(blatt)
+      expect(m.speichern).toHaveBeenCalledTimes(1)
+    })
+
+    it('leer auch zusammen mit anderen Änderungen: nichts davon wird gespeichert', () => {
+      const { blatt } = zeigen(lead())
+      fireEvent.change(blatt.getByLabelText('Notiz'), { target: { value: 'Ruft Dienstag zurück' } })
+      fireEvent.change(feld(blatt), { target: { value: '' } })
+      speichern(blatt)
+      expect(blatt.getByRole('alert')).toHaveTextContent('Bitte ein Datum wählen')
+      expect(m.speichern).not.toHaveBeenCalled()
+    })
+
+    it('ein getippter Tag nach heute wird abgelehnt – mit dem Satz der Datenbank', () => {
+      const { blatt } = zeigen(lead())
+      fireEvent.change(feld(blatt), { target: { value: '2026-12-02' } })
+      speichern(blatt)
+      expect(blatt.getByRole('alert')).toHaveTextContent(/^Der Tag des Anschreibens liegt in der Zukunft$/)
+      expect(feld(blatt)).toHaveAttribute('aria-invalid', 'true')
+      expect(m.speichern).not.toHaveBeenCalled()
+    })
+
+    it('auch ein geleertes Feld ist eine ungespeicherte Änderung: „Abbrechen“ fragt nach', async () => {
+      const { blatt, onClose } = zeigen(lead())
+      fireEvent.change(feld(blatt), { target: { value: '' } })
+      fireEvent.click(blatt.getByRole('button', { name: 'Abbrechen' }))
+      expect(await frage()).toBeInTheDocument()
+      expect(onClose).not.toHaveBeenCalled()
+    })
+
+    it('zusammen mit anderen Feldern: ein Speichern, jedes geänderte Feld im Patch – auch auf dem Weg nach „Verloren“', () => {
+      const l = lead({ board_followup_am: '2026-12-08' })
+      const { blatt } = zeigen(l)
+      fireEvent.change(feld(blatt), { target: { value: '2026-11-20' } })
+      fireEvent.click(within(blatt.getByRole('group', { name: 'Liste' })).getByRole('button', { name: 'Verloren' }))
+      // das Follow-up-Feld verschwindet auf dem Weg nach „Verloren“ – „Angeschrieben am“ bleibt
+      expect(blatt.queryByLabelText('Follow-up')).toBeNull()
+      expect(feld(blatt)).toHaveValue('2026-11-20')
+      speichern(blatt)
+      expect(m.speichern.mock.calls[0]![0]).toEqual({
+        id: l.id,
+        patch: { board_liste: 'verloren', board_angeschrieben_am: '2026-11-20' },
+      })
+    })
+
+    it('Lead ohne Liste: kein Feld; eine Liste wählen blendet es ein – vorbelegt mit heute, gespeichert wird nur die Liste', () => {
+      const l = lead({ board_liste: null, board_seit: null, board_angeschrieben_am: null })
+      const { blatt } = zeigen(l, '/email')
+      expect(blatt.queryByLabelText('Angeschrieben am')).toBeNull()
+      fireEvent.click(
+        within(blatt.getByRole('group', { name: 'Liste' })).getByRole('button', { name: 'Angeschrieben' }),
+      )
+      expect(feld(blatt)).toHaveValue('2026-12-01')
+      expect(feld(blatt)).toHaveAttribute('max', '2026-12-01')
+      speichern(blatt)
+      // heute setzt der Server selbst
+      expect(m.speichern.mock.calls[0]![0]).toEqual({ id: l.id, patch: { board_liste: 'angeschrieben' } })
+    })
+
+    it('Lead ohne Liste kommt aufs Board und wurde schon früher angeschrieben: der gewählte Tag geht mit', () => {
+      const l = lead({ board_liste: null, board_seit: null, board_angeschrieben_am: null })
+      const { blatt } = zeigen(l, '/email')
+      fireEvent.click(
+        within(blatt.getByRole('group', { name: 'Liste' })).getByRole('button', { name: 'Gespräch vereinbart' }),
+      )
+      fireEvent.change(feld(blatt), { target: { value: '2026-11-18' } })
+      speichern(blatt)
+      expect(m.speichern.mock.calls[0]![0]).toEqual({
+        id: l.id,
+        patch: { board_liste: 'gespraech', board_angeschrieben_am: '2026-11-18' },
+      })
+    })
+
+    it('alter Lead mit Widerspruch, nicht auf dem Board: kein Feld „Angeschrieben am“', () => {
+      const { blatt } = zeigen(
+        lead({ do_not_contact: true, board_liste: null, board_seit: null, board_angeschrieben_am: null }),
+        '/email',
+      )
+      expect(blatt.queryByLabelText('Angeschrieben am')).toBeNull()
+    })
+
+    it('eine alte Karte ohne Tag: das Feld ist leer, andere Felder lassen sich trotzdem speichern', () => {
+      const l = lead({ board_angeschrieben_am: null })
+      const { blatt } = zeigen(l)
+      expect(feld(blatt)).toHaveValue('')
+      fireEvent.change(blatt.getByLabelText('Notiz'), { target: { value: 'Ruft Dienstag zurück' } })
+      speichern(blatt)
+      expect(blatt.queryByRole('alert')).toBeNull()
+      expect(m.speichern.mock.calls[0]![0]).toEqual({ id: l.id, patch: { notes: 'Ruft Dienstag zurück' } })
     })
   })
 
@@ -626,7 +930,7 @@ describe('Lead-Blatt', () => {
   // Fund 37: iOS zoomt beim Antippen in Felder unter 16 px
   it('Felder und Notiz sind am Telefon 16 px groß', () => {
     const { blatt } = zeigen(lead())
-    for (const name of ['Vorname', 'Nachname', 'Firma', 'LinkedIn-Link', 'Follow-up', 'Notiz'])
+    for (const name of ['Vorname', 'Nachname', 'Firma', 'LinkedIn-Link', 'Angeschrieben am', 'Follow-up', 'Notiz'])
       expect(blatt.getByLabelText(name)).toHaveClass('text-[15px]', 'max-md:text-[16px]')
   })
 

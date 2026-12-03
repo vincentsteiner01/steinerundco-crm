@@ -1,4 +1,4 @@
--- Integrationstest KPI-Zahlen (Migrationen 29 bis 31 und 36) gegen die echte Datenbank – eine Transaktion, am Ende per Exception zurückgerollt
+-- Integrationstest KPI-Zahlen (Migrationen 29 bis 31, 36 und 37) gegen die echte Datenbank – eine Transaktion, am Ende per Exception zurückgerollt
 -- (es bleibt nichts zurück). Nur erfundene Namen und Adressen.
 -- Aufruf: bash tools/db-query.sh -f supabase/tests/kpi_test.sql
 -- Ergebnis steht in der Fehlermeldung „TESTERGEBNIS: …“ (oder „FEHLER: …“ bei einer verletzten Annahme).
@@ -11,7 +11,7 @@ declare
   v_heute date := crm.berlin_date(now());
   v_frueher date := crm.berlin_date(now() - interval '3 days');
   a0 int; g0 int; i0 int; v0 int; m0 int; f0 int; n int; n2 int;
-  r jsonb; v_id uuid; v_alt uuid; v_alt2 uuid; v_r uuid; v_h uuid; v_t uuid; v_seit timestamptz; s text;
+  r jsonb; v_id uuid; v_alt uuid; v_alt2 uuid; v_r uuid; v_h uuid; v_t uuid; v_d uuid; b1 int; b2 int; v_seit timestamptz; s text;
   out text := '';
 begin
   perform set_config('request.jwt.claims', json_build_object('sub', v_me, 'role', 'authenticated')::text, true);
@@ -104,7 +104,7 @@ begin
   -- 6. Aufräumen ändert keine Zahlen: älterer Lauf, „Verloren“, vom Board → Zahlen bleiben; „Rückgängig“ führt denselben Lauf
   --    weiter; später neu aufs Board = neuer Lauf
   execute 'reset role';
-  update crm.board_laeufe set angeschrieben_am = now() - interval '3 days' where lead_id = v_id and beendet_am is null;
+  update crm.board_laeufe set created_at = now() - interval '3 days', angeschrieben_am = now() - interval '3 days' where lead_id = v_id and beendet_am is null;
   execute 'set local role authenticated';
   select coalesce(sum(angeschrieben), 0) - a0 into n from crm.v_kpi_tage where member_id = v_me and tag = v_heute and period = 'tag';
   select coalesce(sum(angeschrieben), 0) - f0 into n2 from crm.v_kpi_tage where member_id = v_me and tag = v_frueher and period = 'tag';
@@ -199,7 +199,7 @@ begin
   v_r := (r ->> 'lead_id')::uuid;
   update crm.leads set board_liste = 'gespraech' where id = v_r;
   execute 'reset role';
-  update crm.board_laeufe set angeschrieben_am = now() - interval '5 days', gespraech_am = now() - interval '3 days' where lead_id = v_r;
+  update crm.board_laeufe set created_at = now() - interval '5 days', angeschrieben_am = now() - interval '5 days', gespraech_am = now() - interval '3 days' where lead_id = v_r;
   execute 'set local role authenticated';
   update crm.leads set board_liste = 'verloren' where id = v_r;
   update crm.leads set board_seit = now() - interval '1 hour' where id = v_r;
@@ -253,7 +253,7 @@ begin
   v_h := (r ->> 'lead_id')::uuid;
   update crm.leads set board_liste = 'verloren' where id = v_h;
   execute 'reset role';
-  update crm.board_laeufe set angeschrieben_am = now() - interval '5 days', verloren_am = now() - interval '2 days' where lead_id = v_h;
+  update crm.board_laeufe set created_at = now() - interval '5 days', angeschrieben_am = now() - interval '5 days', verloren_am = now() - interval '2 days' where lead_id = v_h;
   execute 'set local role authenticated';
   update crm.leads set board_liste = 'im_geschaeft' where id = v_h; -- Fehlgriff
   update crm.leads set board_liste = 'verloren' where id = v_h;     -- gleich zurück
@@ -306,6 +306,52 @@ begin
      and greatest(angeschrieben_am, gespraech_am, im_geschaeft_am) <= now();
   if n <> 1 then raise exception 'FEHLER 16 Uhr geht vor: %', (select row_to_json(x) from crm.board_laeufe x where x.lead_id = v_h); end if;
   out := out || '16 alter Stand/Uhr ok; ';
+
+  -- 16a. „Angeschrieben am“ (Migration 37): der Tag ist wählbar und nachträglich änderbar – die Zahl folgt ihm
+  select coalesce(sum(angeschrieben), 0) into b1 from crm.v_kpi_tage where member_id = v_me and tag = v_frueher and period = 'tag';
+  select coalesce(sum(angeschrieben), 0) into b2 from crm.v_kpi_tage where member_id = v_me and tag = v_heute and period = 'tag';
+  r := crm.board_karte_anlegen('Dora', 'Datum', 'https://www.linkedin.com/in/dora-datum-kpi-test', p_angeschrieben => v_frueher);
+  v_d := (r ->> 'lead_id')::uuid;
+  select coalesce(sum(angeschrieben), 0) into n from crm.v_kpi_tage where member_id = v_me and tag = v_frueher and period = 'tag';
+  select coalesce(sum(angeschrieben), 0) into n2 from crm.v_kpi_tage where member_id = v_me and tag = v_heute and period = 'tag';
+  if n <> b1 + 1 or n2 <> b2 or (select board_angeschrieben_am from crm.leads where id = v_d) <> v_frueher then
+    raise exception 'FEHLER 16a beim Anlegen: früher % (erwartet %), heute % (erwartet %)', n, b1 + 1, n2, b2; end if;
+  update crm.leads set board_angeschrieben_am = v_heute where id = v_d; -- nachträglich geändert
+  select coalesce(sum(angeschrieben), 0) into n from crm.v_kpi_tage where member_id = v_me and tag = v_frueher and period = 'tag';
+  select coalesce(sum(angeschrieben), 0) into n2 from crm.v_kpi_tage where member_id = v_me and tag = v_heute and period = 'tag';
+  if n <> b1 or n2 <> b2 + 1 then raise exception 'FEHLER 16a nachträglich: früher % (erwartet %), heute % (erwartet %)', n, b1, n2, b2 + 1; end if;
+  begin
+    perform crm.board_karte_anlegen('Zora', 'Zukunft', null, p_angeschrieben => v_heute + 1);
+    raise exception 'FEHLER 16a: Tag in der Zukunft angenommen';
+  exception when raise_exception then
+    get stacked diagnostics s = message_text;
+    if s not like 'Der Tag des Anschreibens liegt in der Zukunft%' then raise exception 'FEHLER 16a: %', s; end if;
+  end;
+  -- ohne Angabe ist es heute; vom Board genommen ist der Tag leer
+  r := crm.board_karte_anlegen('Otto', 'Ohnetag', null);
+  if (select board_angeschrieben_am from crm.leads where id = (r ->> 'lead_id')::uuid) <> v_heute then raise exception 'FEHLER 16a: ohne Angabe nicht heute'; end if;
+  out := out || '16a Angeschrieben am ok; ';
+
+  -- 16b. Liste „Wiedervorlage“ (Migration 37): Follow-up in drei Monaten, die Zählung bleibt, „Verloren“ wird aufgehoben
+  select coalesce(sum(angeschrieben), 0) into b2 from crm.v_kpi_tage where member_id = v_me and tag = v_heute and period = 'tag';
+  update crm.leads set board_liste = 'wiedervorlage' where id = v_d;
+  if (select board_followup_am from crm.leads where id = v_d) is distinct from crm.board_wiedervorlage_tag() then
+    raise exception 'FEHLER 16b: Follow-up % statt %', (select board_followup_am from crm.leads where id = v_d), crm.board_wiedervorlage_tag(); end if;
+  select coalesce(sum(angeschrieben), 0) into n2 from crm.v_kpi_tage where member_id = v_me and tag = v_heute and period = 'tag';
+  if n2 <> b2 then raise exception 'FEHLER 16b: Wiedervorlage ändert die Zahl (% statt %)', n2, b2; end if;
+  -- ein mitgegebener Tag gilt; ein schon eingetragener späterer bleibt
+  update crm.leads set board_liste = 'angeschrieben' where id = v_d;
+  update crm.leads set board_liste = 'wiedervorlage', board_followup_am = date '2031-09-09' where id = v_d;
+  if (select board_followup_am from crm.leads where id = v_d) <> date '2031-09-09' then raise exception 'FEHLER 16b: mitgegebener Tag überschrieben'; end if;
+  update crm.leads set board_liste = 'angeschrieben', board_followup_am = date '2099-01-05' where id = v_d;
+  update crm.leads set board_liste = 'wiedervorlage' where id = v_d;
+  if (select board_followup_am from crm.leads where id = v_d) <> date '2099-01-05' then raise exception 'FEHLER 16b: späterer Tag überschrieben'; end if;
+  update crm.leads set board_liste = 'verloren' where id = v_d;
+  update crm.leads set board_liste = 'wiedervorlage' where id = v_d;
+  select count(*) into n from crm.board_laeufe where lead_id = v_d and beendet_am is null and verloren_am is null;
+  if n <> 1 or (select board_followup_am from crm.leads where id = v_d) is distinct from crm.board_wiedervorlage_tag() then
+    raise exception 'FEHLER 16b: aus „Verloren“ in die Wiedervorlage'; end if;
+  out := out || '16b Wiedervorlage ok; ';
 
   -- 17. Schlussprüfung für ALLE Karten (auch die echten): jeder offene Lauf passt zur Liste seiner Karte.
   --     Eine Zeile hier hieße: der Trigger hat einen Zug verpasst – dann stimmen die KPI-Zahlen dieser Karte nicht.

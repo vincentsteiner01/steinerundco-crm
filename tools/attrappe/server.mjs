@@ -31,6 +31,21 @@ function monatsErster(tag, monate = 0) {
 }
 const monatsLetzter = (tag, monate = 0) => tagPlus(monatsErster(tag, monate + 1), -1)
 const wochentag = (tag) => alsDatum(tag).getUTCDay() // 0 = Sonntag … 6 = Samstag
+/** Tag + `monate` Monate, höchstens der Monatsletzte (30.11. + 3 = 28.02.) – wie `date + interval` in Postgres. */
+function monatePlus(tag, monate) {
+  const tagImMonat = alsDatum(tag).getUTCDate()
+  const letzter = alsDatum(monatsLetzter(tag, monate)).getUTCDate()
+  return `${monatsErster(tag, monate).slice(0, 8)}${String(Math.min(tagImMonat, letzter)).padStart(2, '0')}`
+}
+/** crm.roll_to_weekday: Samstag, Sonntag oder Feiertag → der nächste Werktag (höchstens zehn Schritte). */
+function aufWerktag(tag) {
+  let t = tag
+  for (let i = 0; i < 10 && ([0, 6].includes(wochentag(t)) || feiertage(Number(t.slice(0, 4))).includes(t)); i++)
+    t = tagPlus(t, 1)
+  return t
+}
+/** crm.board_wiedervorlage_tag: heute in drei Monaten, auf den nächsten Werktag gerollt. */
+const wiedervorlageTag = () => aufWerktag(monatePlus(berlinTag(), 3))
 const vorStunden = (h) => new Date(Date.now() - h * 3_600_000).toISOString()
 
 /** Gesetzliche Feiertage in Hamburg für ein Jahr (bewegliche über das Osterdatum). */
@@ -140,13 +155,18 @@ const LEERE_TABELLEN = [
 ]
 for (const t of LEERE_TABELLEN) db.crm[t] = []
 
-/** Board-Züge dieser Sitzung (Karte angelegt oder in eine andere Liste gelegt) – zählen in v_kpi_tage mit. */
+/**
+ * Board-Züge dieser Sitzung (Karte angelegt oder in eine andere Liste gelegt) – zählen in v_kpi_tage mit. „Angeschrieben“
+ * zählt am Tag `board_angeschrieben_am` der Karte; wird der Tag geändert, wandert die Zahl mit (`anzahl` −1 und +1).
+ */
 const boardZuege = new Map()
-function zaehleBoardZug(memberId, liste) {
-  if (!memberId || !liste) return
-  const key = `${memberId}|${berlinTag()}|${liste}`
-  boardZuege.set(key, (boardZuege.get(key) ?? 0) + 1)
+function zaehleBoardZug(memberId, liste, tag = berlinTag(), anzahl = 1) {
+  if (!memberId || !liste || !tag) return
+  const key = `${memberId}|${tag}|${liste}`
+  boardZuege.set(key, (boardZuege.get(key) ?? 0) + anzahl)
 }
+/** „Angeschrieben am“ von Karten, die das Board verlassen haben – „Rückgängig“ stellt den Tag wieder her. */
+const angeschriebenVorEntfernen = new Map()
 
 const leerZuNull = (v) => (typeof v === 'string' ? v.trim() || null : (v ?? null))
 
@@ -164,7 +184,7 @@ function normLinkedin(url) {
   return /^linkedin\.com\/in\/[^/]+$/.test(u) ? u : null
 }
 
-const BOARD_LISTEN = ['angeschrieben', 'gespraech', 'im_geschaeft', 'verloren']
+const BOARD_LISTEN = ['angeschrieben', 'gespraech', 'im_geschaeft', 'wiedervorlage', 'verloren']
 
 // ── Tabellen-Regeln: Schlüssel, Standardwerte (neu), Trigger (schreiben), Kaskaden (geloescht) ─────────────────
 const leadStandard = () => ({
@@ -240,13 +260,18 @@ const leadStandard = () => ({
   board_seit: null,
   board_leitfaden_id: null,
   board_followup_am: null,
+  board_angeschrieben_am: null,
   search: null,
   deleted_at: null,
   created_at: jetzt(),
   updated_at: jetzt(),
 })
 
-/** crm.leads_before_write (gekürzt) + crm.leads_board_before_write (Migration 20261201100034) + updated_at. */
+/**
+ * crm.leads_before_write (gekürzt) + crm.leads_board_before_write (Migration 20261203100037) + updated_at: Zeitstempel der
+ * Liste, Follow-up („Verloren“ leert es, „Wiedervorlage“ setzt den Tag in drei Monaten – außer der Aufruf gibt selbst einen
+ * Tag mit oder es steht schon ein späterer da) und „Angeschrieben am“ (auf dem Board nie leer, daneben immer).
+ */
 function leadSchreiben(neu, alt, ctx) {
   neu.first_name = leerZuNull(neu.first_name)
   neu.last_name = leerZuNull(neu.last_name)
@@ -262,20 +287,53 @@ function leadSchreiben(neu, alt, ctx) {
       hint: null,
       message: 'new row for relation "leads" violates check constraint "leads_board_liste_check"',
     })
+  /** Die Karte kommt (wieder) aufs Board: „Angeschrieben“ zählt an ihrem Tag, jede andere Liste heute. */
+  const zaehleAufsBoard = () => {
+    zaehleBoardZug(neu.owner_id, 'angeschrieben', neu.board_angeschrieben_am)
+    if (neu.board_liste !== 'angeschrieben') zaehleBoardZug(neu.owner_id, neu.board_liste)
+  }
   if (!alt) {
     neu.created_by ??= ctx.uid
     neu.board_seit = neu.board_liste == null ? null : (neu.board_seit ?? jetzt())
-    if (neu.board_liste == null || neu.board_liste === 'verloren') neu.board_followup_am = null
-    zaehleBoardZug(neu.owner_id, neu.board_liste)
+    if (neu.board_liste == null) {
+      neu.board_followup_am = null
+      neu.board_angeschrieben_am = null
+      return
+    }
+    neu.board_angeschrieben_am ??= berlinTag()
+    if (neu.board_liste === 'verloren') neu.board_followup_am = null
+    if (neu.board_liste === 'wiedervorlage') neu.board_followup_am ??= wiedervorlageTag()
+    zaehleAufsBoard()
     return
   }
   if (neu.board_liste == null) {
+    if (alt.board_liste != null) angeschriebenVorEntfernen.set(neu.id, alt.board_angeschrieben_am)
     neu.board_seit = null
     neu.board_followup_am = null
+    neu.board_angeschrieben_am = null
   } else if (neu.board_liste !== alt.board_liste) {
-    if (neu.board_seit == null || neu.board_seit === alt.board_seit) neu.board_seit = jetzt()
-    if (neu.board_liste === 'verloren') neu.board_followup_am = null
-    zaehleBoardZug(neu.owner_id, neu.board_liste)
+    // „Rückgängig“ gibt den alten Zeitstempel der Liste mit – dann kommt auch der alte Tag des Anschreibens zurück
+    const rueckgaengig = neu.board_seit != null && neu.board_seit !== alt.board_seit
+    if (!rueckgaengig) neu.board_seit = jetzt()
+    const unveraendert = (neu.board_followup_am ?? null) === (alt.board_followup_am ?? null)
+    if (neu.board_liste === 'verloren' && unveraendert) neu.board_followup_am = null
+    if (neu.board_liste === 'wiedervorlage' && unveraendert) {
+      const inDreiMonaten = wiedervorlageTag()
+      if (alt.board_followup_am == null || alt.board_followup_am < inDreiMonaten) neu.board_followup_am = inDreiMonaten
+    }
+    if (alt.board_liste == null) {
+      if (rueckgaengig) neu.board_angeschrieben_am ??= angeschriebenVorEntfernen.get(neu.id) ?? null
+      const zurueck = rueckgaengig && neu.board_angeschrieben_am != null
+      neu.board_angeschrieben_am ??= berlinTag()
+      // eine zurückgeholte Karte ist schon gezählt (Entfernen ändert keine Zahlen)
+      if (!zurueck) zaehleAufsBoard()
+    } else if (neu.board_liste !== 'angeschrieben') {
+      zaehleBoardZug(neu.owner_id, neu.board_liste)
+    }
+  } else if ((neu.board_angeschrieben_am ?? null) !== (alt.board_angeschrieben_am ?? null)) {
+    // „Angeschrieben am“ geändert: die Zahl „Angeschrieben“ wandert auf den neuen Tag
+    zaehleBoardZug(alt.owner_id, 'angeschrieben', alt.board_angeschrieben_am, -1)
+    zaehleBoardZug(neu.owner_id, 'angeschrieben', neu.board_angeschrieben_am)
   }
   neu.updated_at = jetzt()
 }
@@ -626,7 +684,7 @@ function sichtKpiTage() {
         // ein gespeicherter Tageszähler ersetzt den erzeugten Wert, Board-Züge dieser Sitzung kommen dazu
         const fest = gespeichert.get(`${m.user_id}|${tag}|${k}`)
         if (fest !== undefined) z[k] = fest
-        z[k] += boardZuege.get(`${m.user_id}|${tag}|${k}`) ?? 0
+        z[k] = Math.max(0, z[k] + (boardZuege.get(`${m.user_id}|${tag}|${k}`) ?? 0))
       }
       if (KENNZAHLEN.some((k) => z[k] > 0)) zeilen.push(z)
     }
@@ -1237,7 +1295,7 @@ const gekuerzt = (v) => (typeof v === 'string' ? v.trim() : '')
 const RPC = {
   ping: () => 'pong',
 
-  /** Migration 20261201100034: neue Karte in „Angeschrieben“; gleiche Fehlertexte wie die Datenbank. */
+  /** Migration 20261203100037: neue Karte in „Angeschrieben“; gleiche Fehlertexte wie die Datenbank. */
   board_karte_anlegen(p, ctx) {
     const vor = gekuerzt(p.p_vorname) || null
     const nach = gekuerzt(p.p_nachname) || null
@@ -1250,6 +1308,8 @@ const RPC = {
     const leitfaden = p.p_leitfaden ?? null
     if (leitfaden && !db.crm.templates.some((t) => t.id === leitfaden))
       throw ausnahme('Diesen Leitfaden gibt es nicht mehr')
+    const angeschrieben = p.p_angeschrieben ?? null
+    if (angeschrieben && angeschrieben > berlinTag()) throw ausnahme('Der Tag des Anschreibens liegt in der Zukunft')
     if (norm && db.crm.sperrliste.some((s) => s.linkedin_url_norm === norm))
       throw ausnahme('Diese Person steht auf der Sperrliste')
     const anrede = p.p_anrede ?? 'neutral'
@@ -1270,6 +1330,7 @@ const RPC = {
         salutation: anrede !== 'neutral' ? anrede : da.salutation,
         board_leitfaden_id: leitfaden ?? da.board_leitfaden_id,
         board_followup_am: followup,
+        board_angeschrieben_am: angeschrieben ?? berlinTag(),
       }
       return antwort('uebernommen', aendere('crm', 'leads', da, patch, ctx))
     }
@@ -1286,6 +1347,7 @@ const RPC = {
         board_liste: 'angeschrieben',
         board_leitfaden_id: leitfaden,
         board_followup_am: followup,
+        board_angeschrieben_am: angeschrieben,
       },
       ctx,
     )
@@ -1864,7 +1926,7 @@ function saeen() {
   )
   const leitfaeden = [lfErst.id, lfFollow.id, lfGespraech.id]
 
-  // ── Leads: 30 Karten in vier Listen, vier Leads ohne Karte ───────────────────────────────────────────────────
+  // ── Leads: 34 Karten in fünf Listen, vier Leads ohne Karte ───────────────────────────────────────────────────
   const VORNAMEN = [
     ['Max', 'herr'],
     ['Lena', 'frau'],
@@ -1930,9 +1992,14 @@ function saeen() {
     ...Array(4).fill('im_geschaeft'),
     ...Array(5).fill('verloren'),
     ...Array(4).fill(null),
+    // hinten angehängt, damit die übrigen Karten ihre Namen und IDs behalten
+    ...Array(4).fill('wiedervorlage'),
   ]
-  // Follow-up-Tag je Karte (Tage ab heute): überfällig, heute, morgen, in 3 Tagen, in 1 Woche – die meisten ohne
-  const FOLLOWUP = { 0: -5, 2: -2, 3: 0, 5: 0, 6: 1, 8: 3, 15: 3, 17: 7 }
+  // Follow-up-Tag je Karte (Tage ab heute): überfällig, heute, morgen, in 3 Tagen, in 1 Woche – die meisten ohne.
+  // „Wiedervorlage“ (ab 34): in rund zwei Monaten; die letzte Karte bekommt den Tag in drei Monaten vom Trigger.
+  const FOLLOWUP = { 0: -5, 2: -2, 3: 0, 5: 0, 6: 1, 8: 3, 15: 3, 17: 7, 34: 61, 35: 63, 36: 75 }
+  // die nahen Tage genau (überfällig, heute, morgen …), die fernen der Wiedervorlage auf einem Werktag
+  const followupAm = (i) => (FOLLOWUP[i] > 14 ? aufWerktag(tagPlus(heute, FOLLOWUP[i])) : tagPlus(heute, FOLLOWUP[i]))
   const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-')
   LISTEN.forEach((board_liste, i) => {
     const [first_name, salutation] = VORNAMEN[i % VORNAMEN.length]
@@ -1960,7 +2027,9 @@ function saeen() {
       board_liste,
       board_seit: board_liste ? vorStunden(stunden) : null,
       board_leitfaden_id: board_liste && i % 4 !== 3 ? leitfaeden[i % leitfaeden.length] : null,
-      board_followup_am: i in FOLLOWUP ? tagPlus(heute, FOLLOWUP[i]) : null,
+      board_followup_am: i in FOLLOWUP ? followupAm(i) : null,
+      // angeschrieben am Tag, an dem die Karte in ihre Liste kam
+      board_angeschrieben_am: board_liste ? berlinTag(new Date(Date.now() - stunden * 3_600_000)) : null,
       created_at: vorStunden(stunden + 24 * (3 + (i % 5))),
       updated_at: vorStunden(stunden),
     })

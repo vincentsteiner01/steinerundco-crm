@@ -76,12 +76,13 @@ describe('Export', () => {
     expect(zeile).toContain(';nein;')
   })
 
-  it('CSV Leads: jede der vier Listen mit ihrem Titel, alte Leads ohne Liste mit leerer Zelle', () => {
+  it('CSV Leads: jede der fünf Listen mit ihrem Titel, alte Leads ohne Liste mit leerer Zelle', () => {
     const spalte = leadSpalten({ members: MEMBERS }).find((s) => s.label === 'Liste')!
     const titel = (liste: string | null) => spalte.wert!(vollerLead(2, { board_liste: liste }))
     expect(titel('angeschrieben')).toBe('Angeschrieben')
     expect(titel('gespraech')).toBe('Gespräch vereinbart')
     expect(titel('im_geschaeft')).toBe('Im Geschäft')
+    expect(titel('wiedervorlage')).toBe('Wiedervorlage')
     expect(titel('verloren')).toBe('Verloren')
     expect(titel(null)).toBe('')
     const alt = vollerLead(3, { owner_id: MEMBER_V, board_liste: null })

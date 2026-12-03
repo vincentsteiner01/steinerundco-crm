@@ -2,11 +2,16 @@
 // das Lead-Blatt speichern. Bewusst nicht im Barrel data/index.ts – nur Board, Lead-Blatt und Team-Seite laden diese Datei.
 // 01.12.2026: dazu das Follow-up an der Karte (`board_followup_am`, ein Kalendertag). Der Server leert es, wenn die Karte nach
 // „Verloren“ geht oder das Board verlässt (Migration 34) – das Board zeigt das schon vor der Antwort so.
+// 03.12.2026 (Migration 37): fünfte Liste „Wiedervorlage“ – wer eine Karte dorthin legt, bekommt vom Server ein Follow-up in
+// drei Monaten. Dazu „Angeschrieben am“ (`board_angeschrieben_am`): der Tag, nach dem die KPI-Zahl „Angeschrieben“ zählt –
+// beim Anlegen wählbar (`p_angeschrieben`), im Lead-Blatt änderbar. Die Karte zeigt ihn nicht, das Board lädt ihn nicht.
 // Regeln (Bauplan § 3): `stage` wird weder gelesen noch geschrieben (alte Trigger hängen daran); jede Abfrage filtert `deleted_at`;
 // Updates immer mit `.eq('id')` und ohne updated_at-Sperre – fremde Trigger setzen updated_at bei jeder Aktivität, das gäbe beim
 // Kartenschieben falsche „hat gerade geändert“-Konflikte. Realtime invalidiert alles unter ['leads'], also auch dieses Board.
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { wiedervorlageTag } from '@/features/board/followup'
 import { istBoardListe, type BoardListe } from '@/features/board/listen'
+import { heuteBerlin } from '@/lib/format'
 import type { Tag } from '@/lib/zeit'
 import type { Lead, LeadMitBezug, LeadUpdate, Salutation } from '@/types/domain'
 import { alleSeiten, pruefe } from './_helfer'
@@ -106,7 +111,7 @@ export async function ladeBoardKarten(): Promise<BoardKarte[]> {
   )
 }
 
-/** Alle Karten des Boards, sortiert `board_seit desc, id`. Die Aufteilung auf die vier Listen macht die Oberfläche. */
+/** Alle Karten des Boards, sortiert `board_seit desc, id`. Aufteilung auf die Listen und Reihenfolge nach Fälligkeit: Oberfläche. */
 export function useBoardKarten() {
   return useQuery({ queryKey: BOARD_KEY, queryFn: ladeBoardKarten })
 }
@@ -117,13 +122,25 @@ export type KarteVerschieben = {
   liste: BoardListe | null
   /** Nur für „Rückgängig“: der alte Zeitstempel legt die Karte an ihre alte Stelle. Ohne Angabe setzt der Server „jetzt“. */
   seit?: string | null
-  /** Nur für „Rückgängig“: der Follow-up-Tag von vor dem Zug – der Zug nach „Verloren“ oder vom Board hatte ihn geleert. */
+  /**
+   * Nur für „Rückgängig“: das Follow-up, das die Karte nach dem Zug wieder tragen soll – der Tag von vor dem Zug, `null` für
+   * „keines“. Ohne Angabe bleibt das Follow-up dem Server überlassen („Verloren“ und das Entfernen leeren es, „Wiedervorlage“
+   * setzt den Tag in drei Monaten, sonst bleibt es stehen).
+   */
   followupAm?: Tag | null
 }
 
-/** Wie der Server (Trigger leads_board_before_write): In „Verloren“ gibt es nach einem Zug kein Follow-up mehr. */
-const followupNachZug = (liste: BoardListe, vorher: Tag | null, mitgegeben: Tag | null | undefined): Tag | null =>
-  liste === 'verloren' ? null : (mitgegeben ?? vorher)
+/**
+ * Das Follow-up nach einem Zug: der mitgegebene Stand – sonst, was der Server daraus macht (Trigger leads_board_before_write):
+ * in „Verloren“ keines mehr, in „Wiedervorlage“ der Tag in drei Monaten (außer es steht schon ein späterer da).
+ */
+function followupNachZug(liste: BoardListe, vorher: Tag | null, mitgegeben: Tag | null | undefined): Tag | null {
+  if (mitgegeben !== undefined) return mitgegeben
+  if (liste === 'verloren') return null
+  if (liste !== 'wiedervorlage') return vorher
+  const inDreiMonaten = wiedervorlageTag(heuteBerlin())
+  return vorher === null || vorher < inDreiMonaten ? inDreiMonaten : vorher
+}
 
 /**
  * Karte in eine andere Liste legen – sofort sichtbar (optimistisch im Board-Cache), bei Fehler zurück an den alten Platz
@@ -139,10 +156,15 @@ export function useKarteVerschieben() {
     mutationFn: async ({ id, liste, seit, followupAm }: KarteVerschieben): Promise<BoardKarte | null> => {
       const patch: LeadUpdate = { board_liste: liste }
       if (liste && seit) patch.board_seit = seit
-      if (liste && followupAm) patch.board_followup_am = followupAm
-      const zeile = pruefe(
-        await supabase.from('leads').update(patch).eq('id', id).is('deleted_at', null).select(SPALTEN).single(),
-      )
+      if (liste && followupAm !== undefined) patch.board_followup_am = followupAm
+      const schreibe = async (felder: LeadUpdate) =>
+        pruefe(await supabase.from('leads').update(felder).eq('id', id).is('deleted_at', null).select(SPALTEN).single())
+      const zeile = await schreibe(patch)
+      // „Rückgängig“ zurück nach „Wiedervorlage“ oder „Verloren“: Dort setzt der Server das Follow-up beim Listenwechsel selbst,
+      // wenn es sich im selben Schritt nicht ändert. Steht danach nicht der alte Stand da, trägt ein zweiter Schritt ihn ein.
+      if (liste && followupAm !== undefined && (zeile.board_followup_am ?? null) !== followupAm) {
+        return alsKarte(await schreibe({ board_followup_am: followupAm }))
+      }
       return alsKarte(zeile)
     },
     onMutate: async ({ id, liste, seit, followupAm }) => {
@@ -244,6 +266,8 @@ export type KarteAnlegen = {
   leitfadenId?: string | null
   /** Tag des ersten Follow-ups; ohne Angabe hat die Karte keines. */
   followupAm?: Tag | null
+  /** Der Tag, an dem die Person angeschrieben wurde; ohne Angabe heute (setzt der Server). Nie in der Zukunft. */
+  angeschriebenAm?: Tag | null
 }
 
 /** Antwort von `crm.board_karte_anlegen`. `uebernommen` = Person war schon gespeichert und liegt jetzt auf dem Board. */
@@ -272,6 +296,7 @@ export function useKarteAnlegen() {
           p_anrede: k.anrede,
           p_leitfaden: k.leitfadenId ?? undefined,
           p_followup: k.followupAm ?? undefined,
+          p_angeschrieben: k.angeschriebenAm ?? undefined,
         }),
       ) as unknown as KarteAngelegt,
     // Karte sofort oben einsortieren; das Neuladen danach bringt die echte Zeile (Firma und Notiz eines übernommenen Leads)
@@ -312,6 +337,7 @@ export type KartePatch = Pick<
   | 'board_seit'
   | 'board_leitfaden_id'
   | 'board_followup_am'
+  | 'board_angeschrieben_am'
 >
 
 /** Lead-Blatt speichern: einfaches Update ohne updated_at-Sperre (der letzte Stand gewinnt). */

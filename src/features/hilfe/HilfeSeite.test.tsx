@@ -2,6 +2,7 @@
 // 26.11.2026 mit KPIs und Ziele), Suche (Enter öffnet den ersten Treffer), unbekanntes oder entferntes Thema → /hilfe. Keine
 // Touren, kein Feedback, keine Tastenhinweise.
 // 01.12.2026: Thema „Leads“ mit dem Abschnitt „Follow-up“; die Knöpfe „Hat Interesse“/„Kein Interesse“ kommen nicht mehr vor.
+// 03.12.2026: fünf Listen (mit „Wiedervorlage“), Reihenfolge nach Fälligkeit, „Angeschrieben am“ – in „Leads“ und „KPIs“.
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryRouter, RouterProvider } from 'react-router'
@@ -113,27 +114,48 @@ describe('Hilfe', () => {
   it('Thema Leads: Listen fett, Schritte zum Hinzufügen, Verschieben, Follow-up, Link aufs Board, Weiter zu den Leitfäden', () => {
     rendern('/hilfe/leads')
     expect(screen.getByRole('heading', { level: 2, name: 'Leads' })).toBeInTheDocument()
-    for (const liste of ['Angeschrieben', 'Gespräch vereinbart', 'Im Geschäft', 'Verloren'])
+    for (const liste of ['Angeschrieben', 'Gespräch vereinbart', 'Im Geschäft', 'Wiedervorlage', 'Verloren'])
       expect(screen.getByText(liste, { selector: 'strong' })).toBeInTheDocument()
+    expect(screen.getAllByText(/./, { selector: 'strong' }).map((s) => s.textContent)).toEqual([
+      'Angeschrieben',
+      'Gespräch vereinbart',
+      'Im Geschäft',
+      'Wiedervorlage',
+      'Verloren',
+    ])
     expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual([
       'Karte hinzufügen',
       'Karte verschieben',
       'Follow-up',
-      'Karte finden und öffnen',
+      'Karte öffnen',
     ])
-    expect(screen.getByText(/oben rechts auf den blauen Knopf „Lead hinzufügen“/)).toBeInTheDocument()
-    // verschieben: ziehen oder im Lead-Blatt – die Knöpfe auf der Karte gibt es nicht mehr
+    expect(screen.getByText(/oben rechts auf „Lead hinzufügen“/)).toBeInTheDocument()
+    // beim Hinzufügen: der Tag, an dem geschrieben wurde
     expect(
-      screen.getByText(/Zieh die Karte in eine andere Liste\. Oder klick sie an und wähl dort die Liste\./),
+      screen.getByText('Früher geschrieben? Trag bei „Angeschrieben am“ den Tag ein. Dann „Hinzufügen“.'),
+    ).toBeInTheDocument()
+    // verschieben: ziehen oder in der Karte – die Knöpfe auf der Karte gibt es nicht mehr
+    expect(
+      screen.getByText(/Zieh die Karte in eine andere Liste oder wähl die Liste in der Karte\./),
+    ).toBeInTheDocument()
+    // Wiedervorlage: Follow-up in drei Monaten, änderbar
+    expect(
+      screen.getByText(
+        /Keine Antwort\? In „Wiedervorlage“ bekommt die Karte ein Follow-up in drei Monaten\. Den Tag kannst du ändern\./,
+      ),
     ).toBeInTheDocument()
     expect(screen.getByRole('article')).not.toHaveTextContent(/Hat Interesse|Kein Interesse|grüne Knopf|rote Knopf/)
     // Follow-up: eintragen, „Heute fällig“, „Erledigt“
     expect(
-      screen.getByText(/Das Follow-up ist der Tag, an dem du die Person noch einmal anschreibst/),
+      screen.getByText('Das Follow-up unter dem LinkedIn-Link ist der Tag, an dem du noch einmal schreibst.'),
     ).toBeInTheDocument()
-    expect(screen.getByText(/in 3 Tagen, in 1 Woche, in 2 Wochen oder ein Datum/)).toBeInTheDocument()
-    expect(screen.getByText(/Oben zeigt „Heute fällig“, wer heute dran ist/)).toBeInTheDocument()
-    expect(screen.getByText(/Klick auf das Follow-up und auf „Erledigt“/)).toBeInTheDocument()
+    expect(screen.getByText(/in 3 Tagen, 1 Woche, 2 Wochen, 3 Monaten oder ein Datum/)).toBeInTheDocument()
+    // sortiert nach Fälligkeit
+    expect(screen.getByText('Jede Liste zeigt oben, wer zuerst dran ist.')).toBeInTheDocument()
+    expect(screen.getByText(/„Heute fällig“ zeigt, wer heute dran ist/)).toBeInTheDocument()
+    expect(screen.getByText(/Wähl im Follow-up „Erledigt“ oder den nächsten Tag/)).toBeInTheDocument()
+    // in der Karte lässt sich alles ändern – auch der Tag des Anschreibens
+    expect(screen.getByText(/Dort änderst du alles, auch „Angeschrieben am“\. Dann „Speichern“\./)).toBeInTheDocument()
     expect(text().getByRole('link', { name: 'Leads' })).toHaveAttribute('href', '/leads')
     const weiter = screen.getByRole('navigation', { name: 'Weitere Themen' })
     expect(weiter).toHaveTextContent('Erste Schritte')
@@ -160,6 +182,10 @@ describe('Hilfe', () => {
     // gezählt wird, wohin die Karte gelegt wird – nicht mehr der Klick auf einen Knopf
     expect(
       screen.getByText(/Eine Karte in „Gespräch vereinbart“, „Im Geschäft“ oder „Verloren“ zählt dort/),
+    ).toBeInTheDocument()
+    // „Angeschrieben“ zählt am Tag, der in der Karte steht – und folgt ihm, wenn er geändert wird
+    expect(
+      screen.getByText('Jede Karte zählt als Angeschrieben – am Tag „Angeschrieben am“. Den änderst du in der Karte.'),
     ).toBeInTheDocument()
     expect(screen.getByRole('article')).not.toHaveTextContent(/Hat Interesse|Kein Interesse/)
     const weiter = screen.getByRole('navigation', { name: 'Weitere Themen' })

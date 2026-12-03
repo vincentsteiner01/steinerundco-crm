@@ -1,8 +1,11 @@
 // Reine Helfer des Boards (25.11.2026): Name auf der Karte, Suche und Personen-Filter (beide filtern nur die Anzeige),
-// Aufteilung auf die vier Listen. Die Reihenfolge kommt aus der Daten-Schicht (`board_seit desc`) und bleibt erhalten.
+// Aufteilung auf die Listen. Die Reihenfolge kommt aus der Daten-Schicht (`board_seit desc`).
+// 03.12.2026 (Mike: „Leads am besten nach Follow-up-Fälligkeit sortieren“, Vincent: in jeder Liste): Die Anzeige stellt Karten
+// mit Follow-up nach vorn, das früheste zuerst (`nachFaelligkeit`) – gespeichert wird dafür nichts.
 import type { BoardKarte } from '@/data/board'
 import { PERSONEN } from '@/features/auth/personen'
 import { anzeigeName, type NamensMitglied } from '@/lib/mitglied'
+import { istTag } from '@/lib/zeit'
 import { BOARD_LISTEN, type BoardListe } from './listen'
 
 /** So viele Karten zeigt eine Liste zunächst; „Weitere anzeigen“ legt jeweils so viele nach. */
@@ -37,6 +40,25 @@ export function filtereKarten(karten: readonly BoardKarte[], f: BoardFilter): Bo
   })
 }
 
+/**
+ * Reihenfolge der Anzeige: zuerst die Karten mit Follow-up, das früheste oben (überfällig, dann heute, dann die kommenden),
+ * danach die Karten ohne Follow-up. Bei gleichem Tag und unter den Karten ohne Follow-up bleibt die gelieferte Reihenfolge
+ * (zuletzt hineingekommen oben).
+ */
+export function nachFaelligkeit(karten: readonly BoardKarte[]): BoardKarte[] {
+  const tag = (k: BoardKarte): string | null => (istTag(k.board_followup_am) ? k.board_followup_am : null)
+  // Array.prototype.sort ist stabil: gleiche Tage und die Karten ohne Follow-up behalten ihre Reihenfolge
+  return [...karten].sort((a, b) => {
+    const ta = tag(a)
+    const tb = tag(b)
+    if (ta === tb) return 0
+    if (ta === null) return 1
+    if (tb === null) return -1
+    return ta < tb ? -1 : 1
+  })
+}
+
+/** Aufteilung auf die Listen; die Reihenfolge der Karten bleibt. */
 export function nachListen(karten: readonly BoardKarte[]): Record<BoardListe, BoardKarte[]> {
   const out = Object.fromEntries(BOARD_LISTEN.map((l) => [l.key, [] as BoardKarte[]])) as Record<
     BoardListe,

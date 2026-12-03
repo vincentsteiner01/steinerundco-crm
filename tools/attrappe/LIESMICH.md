@@ -40,16 +40,20 @@ heutigen Tag (Europe/Berlin) und ohne Zufall – derselbe Tag liefert dieselben 
   mit `Content-Range` (`Prefer: count=exact`), `Prefer: return=representation`, `.single()` (406/PGRST116 bei 0 oder
   mehreren Zeilen), POST, PATCH, DELETE und Upsert (`resolution=merge-duplicates`, `on_conflict`).
 - **Trigger der Datenbank**, soweit die Oberfläche sie braucht: `leads` (voller Name, normalisierter LinkedIn-Link; Wechsel
-  der Liste setzt `board_seit`, `board_liste = null` leert `board_seit` und `board_followup_am`, „Verloren“ leert das
-  Follow-up), `templates` (Platzhalter), `feedback` (`antwort_at`, `notiz_at`), Kaskaden beim Löschen von Zielen und
-  Key Results.
-- **Funktionen** (`/rest/v1/rpc/…`): `board_karte_anlegen` (mit den deutschen Fehlertexten, HTTP 400, `code: P0001`),
+  der Liste setzt `board_seit`, `board_liste = null` leert `board_seit`, `board_followup_am` und
+  `board_angeschrieben_am`, „Verloren“ leert das Follow-up, „Wiedervorlage“ setzt es auf heute + 3 Monate – am
+  Wochenende oder Feiertag der nächste Werktag, außer der Aufruf gibt selbst einen Tag mit oder es steht schon ein späterer
+  da; `board_angeschrieben_am` ist auf dem Board nie leer – ohne Angabe heute, nach „Rückgängig“ wieder der alte Tag),
+  `templates` (Platzhalter), `feedback` (`antwort_at`, `notiz_at`), Kaskaden beim Löschen von Zielen und Key Results.
+- **Funktionen** (`/rest/v1/rpc/…`): `board_karte_anlegen` (mit `p_followup` und `p_angeschrieben`; die deutschen
+  Fehlertexte kommen als HTTP 400, `code: P0001` – auch „Der Tag des Anschreibens liegt in der Zukunft“),
   `set_counter`, `okr_zaehlen`, `okr_monat_uebernehmen`, `ping`, `export_backup` und in einfacher Form die des
   E-Mail-Bereichs (`mail_kampagne_speichern`, `mail_kampagne_status`, `mail_kampagne_pruefen`,
   `mail_empfaenger_hinzufuegen`, `mail_postfach_speichern` …).
 - **Sichten**: `crm.members`, `v_kpi_tage` (ein gespeicherter Tageszähler ersetzt den erzeugten Wert; Karten, die in
-  dieser Sitzung angelegt oder verschoben werden, zählen dazu), `v_mail_postfaecher`, `v_mail_kampagnen`; die übrigen
-  Sichten sind leer.
+  dieser Sitzung angelegt oder verschoben werden, zählen dazu – „Angeschrieben“ am Tag `board_angeschrieben_am`, und
+  wird der Tag geändert, wandert die Zahl mit; „Wiedervorlage“ zählt nicht), `v_mail_postfaecher`, `v_mail_kampagnen`;
+  die übrigen Sichten sind leer.
 - **Storage** (`/storage/v1/object/…`): Hochladen wird angenommen und verworfen; jede signierte Adresse liefert ein
   durchsichtiges 1×1-PNG.
 - **Edge Functions**: `mail-motor/test` und `mail-motor/testmail` antworten mit „klappt“.
@@ -60,8 +64,10 @@ Alles. Namen, Firmen, Orte und Adressen sind ausgedacht (`Max Demo`, `Muster Sol
 stammt aus der echten Datenbank. `python3 -I tools/pruefe-personendaten.py` muss ohne Treffer durchlaufen.
 
 - zwei Mitglieder mit Profil, Einstellungen (`settings`, darunter die Hamburger Feiertage dieses und des nächsten Jahres)
-- 30 Karten in den vier Listen des Boards (14 · 7 · 4 · 5), verteilt auf beide Personen, einige mit Follow-up (überfällig,
-  heute, morgen, in 3 Tagen, in 1 Woche), dazu vier Leads ohne Karte
+- 34 Karten in den fünf Listen des Boards (Angeschrieben 14 · Gespräch vereinbart 7 · Im Geschäft 4 · Wiedervorlage 4 ·
+  Verloren 5), verteilt auf beide Personen, einige mit Follow-up (überfällig, heute, morgen, in 3 Tagen, in 1 Woche; in
+  „Wiedervorlage“ in zwei bis drei Monaten), jede mit „Angeschrieben am“ (der Tag, an dem sie in ihre Liste kam), dazu
+  vier Leads ohne Karte
 - Leitfäden: drei sichtbare, ein archivierter, zwei E-Mail-Vorlagen
 - KPIs: Tageszeilen der letzten 75 Tage je Person (werktags volle Zahlen, am Wochenende und an Feiertagen fast nichts,
   E-Mails nur in den letzten 10 Tagen) und je ein alter Monatszähler am Ersten des Vor-Vormonats

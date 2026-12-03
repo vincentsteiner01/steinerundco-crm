@@ -1,8 +1,10 @@
-// Leads als Board wie Trello (25.11.2026, Neustart als einfaches CRM): vier Listen nebeneinander, jede Karte ein Lead.
+// Leads als Board wie Trello (25.11.2026, Neustart als einfaches CRM): die Listen nebeneinander, jede Karte ein Lead.
 // Karten wechseln die Liste durch Ziehen (oder im Lead-Blatt); nach jedem Zug ein Toast mit „Rückgängig“.
 // 01.12.2026 (Mike: „Bei wem ist heute fällig? Den schreibe ich dann einfach noch mal an.“): Jede Karte trägt ihr Follow-up, und
 // „Heute fällig“ im Kopf zeigt nur die Karten, deren Follow-up heute oder früher fällig ist – zusammen mit Suche und Zugehörigkeit.
-// Ab 1280 px stehen die vier Listen im Raster, darunter als quer scrollende Reihe, die einrastet (Telefon: eine Liste je Wisch).
+// 03.12.2026 (Mike): fünfte Liste „Wiedervorlage“, und in jeder Liste stehen die Karten nach Fälligkeit ihres Follow-ups
+// (`nachFaelligkeit` – reine Anzeige; ein neues Follow-up oder ein Zug rückt die Karte sofort an ihre Stelle).
+// Ab 1280 px stehen die fünf Listen im Raster, darunter als quer scrollende Reihe, die einrastet (Telefon: eine Liste je Wisch).
 // Klick auf eine Karte setzt `?lead=<id>` als neuen Verlaufseintrag (Zurück schließt das Blatt) – das Lead-Blatt rendert die
 // Hülle (LeadOutlet), nicht diese Seite.
 import { DndContext, DragOverlay, type DragEndEvent, type DragStartEvent } from '@dnd-kit/core'
@@ -27,7 +29,7 @@ import { useKartenAktionen } from './kartenAktionen'
 import { LeadHinzufuegen } from './LeadHinzufuegen'
 import { Liste } from './Liste'
 import { BOARD_LISTEN, listenTitel } from './listen'
-import { ALLE, filtereKarten, kartenName, nachListen, sortiereMitglieder } from './logik'
+import { ALLE, filtereKarten, kartenName, nachFaelligkeit, nachListen, sortiereMitglieder } from './logik'
 import { useBoardHoehe } from './useBoardHoehe'
 import { BLATT_IM_VERLAUF } from './verlauf'
 import { kollision, useZiehSensoren, zielListe } from './ziehen'
@@ -64,7 +66,10 @@ export function Component() {
   const passend = useMemo(() => filtereKarten(karten ?? [], { suche, person }), [karten, suche, person])
   // Die Zahl am Umschalter ist genau das, was er zeigt: fällige Karten nach Suche und Zugehörigkeit
   const faellige = useMemo(() => passend.filter((k) => istFaellig(k.board_followup_am, heute)), [passend, heute])
-  const listen = useMemo(() => nachListen(nurFaellig ? faellige : passend), [nurFaellig, faellige, passend])
+  const listen = useMemo(
+    () => nachListen(nachFaelligkeit(nurFaellig ? faellige : passend)),
+    [nurFaellig, faellige, passend],
+  )
   const gefiltert = suche.trim() !== '' || person !== ALLE || nurFaellig
 
   const oeffne = useCallback(
@@ -194,7 +199,7 @@ export function Component() {
             // Beim Ziehen kein Einrasten: es kämpft sonst mit dem automatischen Weiterscrollen am Rand
             gezogen ? 'snap-none' : 'snap-x max-md:snap-mandatory',
             // 12 px zwischen den Listen auch im Raster: bei 1280 px Fensterbreite zählt für die Karten jeder Pixel
-            'xl:grid xl:grid-cols-4 xl:grid-rows-[minmax(0,1fr)] xl:overflow-visible',
+            'xl:grid xl:grid-cols-5 xl:grid-rows-[minmax(0,1fr)] xl:overflow-visible',
           )}
         >
           {BOARD_LISTEN.map((l) => (

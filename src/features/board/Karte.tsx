@@ -64,8 +64,9 @@ export function KartenFlaeche({ karte, member, heute, onOeffnen, onFollowup, cla
           }}
           className="text-ink-bright block w-full text-left text-[16px] leading-[1.35] font-semibold after:absolute after:inset-0 after:rounded-md"
         >
-          {/* Lange Namen laufen in eine zweite Zeile statt mit „…“ zu enden – ohne Tooltip über der ganzen Karte */}
-          <span className="line-clamp-2 [overflow-wrap:anywhere]">{name}</span>
+          {/* Lange Namen laufen in eine zweite Zeile statt mit „…“ zu enden – ohne Tooltip über der ganzen Karte. In schmalen
+              Listen (fünf im Raster bei 1280 px: innen 171 px) dürfen es drei Zeilen sein. */}
+          <span className="line-clamp-2 [overflow-wrap:anywhere] @max-[200px]:line-clamp-3">{name}</span>
         </button>
       </h3>
       {href ? (
