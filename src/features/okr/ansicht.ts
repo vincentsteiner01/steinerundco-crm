@@ -4,6 +4,7 @@ import type { Tag } from '@/lib/zeit'
 import {
   fortschritte,
   schlechtester,
+  wocheVon,
   zielAnteil,
   type Fortschritt,
   type IstSoll,
@@ -115,8 +116,11 @@ export function kpiSpanne(
 ): { von: Tag; bis: Tag } | null {
   const ids = new Set(ziele.map((z) => z.id))
   if (!ergebnisse.some((e) => ids.has(e.ziel_id) && e.quelle !== 'manuell')) return null
-  const von = ziele.reduce((a, z) => (z.von < a ? z.von : a), ziele[0]?.von ?? heute)
+  const beginn = ziele.reduce((a, z) => (z.von < a ? z.von : a), ziele[0]?.von ?? heute)
   const ende = ziele.reduce((a, z) => (z.bis > a ? z.bis : a), ziele[0]?.bis ?? heute)
   const bis = ende < heute ? ende : heute
-  return bis < von ? null : { von, bis }
+  if (bis < beginn) return null
+  // „Diese Woche“ zählt bei Zielwerten je Tag/je Woche die ganze Kalenderwoche – ihr Montag kann vor dem Zeitraum liegen
+  const montag = wocheVon(heute).von
+  return { von: montag < beginn ? montag : beginn, bis }
 }

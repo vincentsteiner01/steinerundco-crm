@@ -119,7 +119,7 @@ export function ErgebnisBlock({
           <h3 id={titelId} className="text-h3 text-ink-bright [overflow-wrap:anywhere]">
             {e.titel}
           </h3>
-          <p className="text-small text-ink-3 mt-0.5">{ergebnisZeile(e)}</p>
+          <p className="text-small text-ink-3 mt-0.5">{ergebnisZeile(e, fortschritte[0]?.soll)}</p>
         </div>
         <Menue
           label={`Menü für „${e.titel}“`}

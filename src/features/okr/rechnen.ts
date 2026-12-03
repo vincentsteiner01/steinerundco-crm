@@ -291,6 +291,15 @@ export function fortschritt(
   const bisGestern = heute > ziel.von ? soll(e, ziel, ziel.von, frueher(gestern, ziel.bis), feiertage) : 0
   const laeuft = heute >= ziel.von && heute <= ziel.bis
   const w = wocheVon(heute)
+  // Ein Zielwert je Tag oder je Woche gilt für die ganze Kalenderwoche, auch über den Monatswechsel hinweg: „20 am Tag“ sind
+  // in jeder vollen Arbeitswoche 100 (03.12.2026, Vincent: die erste Dezemberwoche zeigte 80, weil der Montag noch im
+  // November lag). Ein Zielwert für den ganzen Zeitraum wird dagegen nur auf die Tage verteilt, die im Zeitraum liegen.
+  const ganzeWoche = e.takt !== 'zeitraum'
+  const wVon = ganzeWoche ? w.von : spaeter(w.von, ziel.von)
+  const wBis = ganzeWoche ? w.bis : frueher(w.bis, ziel.bis)
+  const wocheSoll = ganzeWoche
+    ? proTag(e, ziel, feiertage) * anzahlTage(w.von, w.bis, art, feiertage)
+    : soll(e, ziel, w.von, w.bis, feiertage)
   return {
     memberId,
     ist,
@@ -298,9 +307,7 @@ export function fortschritt(
     anteil: gesamtSoll > 0 ? Math.min(1, Math.max(0, ist / gesamtSoll)) : 0,
     tempo: gesamtSoll > 0 ? Math.min(1, bisGestern / gesamtSoll) : 0,
     status: ampel(ist, gesamtSoll, bisGestern, ziel, heute),
-    woche: laeuft
-      ? ausschnitt(istWert(e, memberId, zahlen, w.von, w.bis), soll(e, ziel, w.von, w.bis, feiertage))
-      : null,
+    woche: laeuft ? ausschnitt(istWert(e, memberId, zahlen, wVon, wBis), wocheSoll) : null,
     heute:
       laeuft && zaehlt(heute, art, feiertage)
         ? ausschnitt(istWert(e, memberId, zahlen, heute, heute), soll(e, ziel, heute, heute, feiertage))
@@ -353,9 +360,20 @@ export function istSollText(x: IstSoll, einheit: string | null): string {
   return `${wertText(x.ist, einheit)} / ${wertText(aufgerundet(x.soll), einheit)}`
 }
 
-/** Eine Zeile unter dem Titel: „100 im ganzen Zeitraum · je Person · zählt von selbst“ */
-export function ergebnisZeile(e: OkrErgebnis): string {
-  const teile = [`${wertText(e.zielwert, e.einheit)} ${TAKT_LABEL[e.takt]}`, e.je_person ? 'je Person' : 'fürs Team']
+/**
+ * Eine Zeile unter dem Titel: „100 im ganzen Zeitraum · je Person · zählt von selbst“. Gilt der Zielwert je Tag oder je Woche,
+ * steht dabei, was das im ganzen Zeitraum ergibt – „20 je Tag · 440 in 22 Arbeitstagen · je Person · zählt von selbst“
+ * (`gesamtSoll` = das Soll des ganzen Zeitraums, wie `fortschritt().soll`).
+ */
+export function ergebnisZeile(e: OkrErgebnis, gesamtSoll?: number): string {
+  const teile = [`${wertText(e.zielwert, e.einheit)} ${TAKT_LABEL[e.takt]}`]
+  if (e.takt !== 'zeitraum' && gesamtSoll !== undefined && gesamtSoll > 0) {
+    const art = zaehltageVon(e.quelle)
+    const jeTag = e.takt === 'tag' ? e.zielwert : e.zielwert / TAGE_JE_WOCHE[art]
+    const tage = Math.round(gesamtSoll / jeTag)
+    teile.push(`${wertText(gesamtSoll, e.einheit)} in ${tage} ${art === 'alle' ? 'Tagen' : 'Arbeitstagen'}`)
+  }
+  teile.push(e.je_person ? 'je Person' : 'fürs Team')
   teile.push(e.quelle === 'manuell' ? 'von Hand' : 'zählt von selbst')
   return teile.join(' · ')
 }

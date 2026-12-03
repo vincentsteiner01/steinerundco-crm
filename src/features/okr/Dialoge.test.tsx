@@ -251,7 +251,7 @@ describe('Key Result hinzufügen', () => {
       },
     ])
     expect(await screen.findByRole('region', { name: 'Anrufe' })).toHaveTextContent(
-      '3.000 je Woche · je Person · zählt von selbst',
+      '3.000 je Woche · 13.200 in 22 Arbeitstagen · je Person · zählt von selbst',
     )
   })
 

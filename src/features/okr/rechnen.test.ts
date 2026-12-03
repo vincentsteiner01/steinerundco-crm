@@ -254,6 +254,39 @@ describe('Fortschritt', () => {
     expect(aufgerundet(f.heute?.soll ?? 0)).toBe(5)
   })
 
+  // 03.12.2026 (Vincent: „Was bedeuten diese 80? … stelle sicher, dass wir auf 100 Vernetzungen in der Woche kommen“)
+  it('Zielwert je Tag: die Woche zählt ganz, auch über den Monatswechsel – 20 am Tag sind 100 in der Woche', () => {
+    // Dienstag, 01.12.2026: die Woche begann am Montag, 30.11. – der liegt vor dem Dezember-Ziel
+    const e = kr({ zielwert: 20, takt: 'tag', quelle: 'vernetzungen_versendet' })
+    const zahlen = {
+      kpi: [
+        zeile(V, '2026-11-30', { vernetzungen_versendet: 18 }),
+        zeile(V, '2026-12-01', { vernetzungen_versendet: 21 }),
+      ],
+      eintraege: [],
+    }
+    const f = fortschritt(e, DEZ, V, zahlen, '2026-12-01', FEIER)
+    expect(f.woche).toEqual({ ist: 39, soll: 100 })
+    expect(f.heute).toEqual({ ist: 21, soll: 20 })
+    // der Monat selbst zählt weiter nur seine Tage: 22 Arbeitstage, der Montag davor gehört nicht dazu
+    expect([f.ist, f.soll]).toEqual([21, 440])
+    // die Woche mit dem Feiertag am 25.12. hat vier Arbeitstage
+    expect(fortschritt(e, DEZ, V, zahlen, '2026-12-22', FEIER).woche?.soll).toBe(80)
+    // genauso bei „je Woche“
+    const jeWoche = kr({ zielwert: 100, takt: 'woche', quelle: 'vernetzungen_versendet' })
+    expect(fortschritt(jeWoche, DEZ, V, zahlen, '2026-12-01', FEIER).woche).toEqual({ ist: 39, soll: 100 })
+  })
+
+  it('Zielwert für den ganzen Zeitraum: die Woche zählt nur die Tage im Zeitraum – Soll und Ist', () => {
+    const zahlen = {
+      kpi: [zeile(V, '2026-11-30', { angeschrieben: 7 }), zeile(V, '2026-12-01', { angeschrieben: 3 })],
+      eintraege: [],
+    }
+    const f = fortschritt(kr(), DEZ, V, zahlen, '2026-12-01', FEIER)
+    expect(f.woche?.ist).toBe(3)
+    expect(f.woche?.soll).toBeCloseTo((100 / 22) * 4)
+  })
+
   it('je Person ein Fortschritt, fürs Team einer', () => {
     const je = fortschritte(kr(), DEZ, [V, M], { kpi, eintraege: [] }, HEUTE, FEIER)
     expect(je.map((f) => [f.memberId, f.ist, f.status])).toEqual([
@@ -318,5 +351,16 @@ describe('Anzeige', () => {
     expect(ergebnisZeile(kr({ zielwert: 20, takt: 'tag', quelle: 'manuell', je_person: false }))).toBe(
       '20 je Tag · fürs Team · von Hand',
     )
+    // mit dem Soll des ganzen Zeitraums steht dabei, was „je Tag“ oder „je Woche“ insgesamt ergibt
+    expect(ergebnisZeile(kr({ zielwert: 20, takt: 'tag', quelle: 'vernetzungen_versendet' }), 440)).toBe(
+      '20 je Tag · 440 in 22 Arbeitstagen · je Person · zählt von selbst',
+    )
+    expect(ergebnisZeile(kr({ zielwert: 100, takt: 'woche' }), 440)).toBe(
+      '100 je Woche · 440 in 22 Arbeitstagen · je Person · zählt von selbst',
+    )
+    expect(ergebnisZeile(kr({ zielwert: 100, takt: 'tag', quelle: 'emails_gesendet', je_person: false }), 3100)).toBe(
+      '100 je Tag · 3.100 in 31 Tagen · fürs Team · zählt von selbst',
+    )
+    expect(ergebnisZeile(kr(), 100)).toBe('100 im ganzen Zeitraum · je Person · zählt von selbst')
   })
 })
