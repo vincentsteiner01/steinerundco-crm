@@ -1,0 +1,1 @@
+var e=[{key:`angeschrieben`,titel:`Angeschrieben`},{key:`gespraech`,titel:`Gespräch vereinbart`},{key:`im_geschaeft`,titel:`Im Geschäft`},{key:`wiedervorlage`,titel:`Wiedervorlage`},{key:`verloren`,titel:`Verloren`}],t=new Map(e.map(e=>[e.key,e.titel]));function n(e){return typeof e==`string`&&t.has(e)}function r(e){return t.get(e)??e}export{n,r,e as t};
