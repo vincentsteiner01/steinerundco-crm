@@ -1230,6 +1230,29 @@ describe('Board: Suche, Filter, lange Listen', () => {
     expect(kartenIn('Angeschrieben')).toHaveLength(2)
   })
 
+  it('merkt sich die gewählte Zugehörigkeit auf diesem Gerät: beim nächsten Öffnen gilt sie wieder', () => {
+    const erstes = zeigen(karten)
+    fireEvent.click(within(screen.getByRole('group', { name: 'Zugehörigkeit' })).getByRole('button', { name: 'Mike' }))
+    expect(window.localStorage.getItem('crm:board:person')).toBe(M)
+    erstes.unmount()
+    zeigen(karten)
+    const filter = within(screen.getByRole('group', { name: 'Zugehörigkeit' }))
+    expect(filter.getByRole('button', { name: 'Mike' })).toHaveAttribute('aria-pressed', 'true')
+    expect(kartenIn('Angeschrieben').map((k) => k.dataset['karte'])).toEqual(['b'])
+    // „Alle“ löscht den Merkzettel wieder
+    fireEvent.click(filter.getByRole('button', { name: 'Alle' }))
+    expect(window.localStorage.getItem('crm:board:person')).toBeNull()
+    expect(kartenIn('Angeschrieben')).toHaveLength(2)
+  })
+
+  it('eine gemerkte Person, die es nicht mehr gibt, zeigt „Alle“ statt eines leeren Boards', () => {
+    window.localStorage.setItem('crm:board:person', 'member-weg')
+    zeigen(karten)
+    const filter = within(screen.getByRole('group', { name: 'Zugehörigkeit' }))
+    expect(filter.getByRole('button', { name: 'Alle' })).toHaveAttribute('aria-pressed', 'true')
+    expect(kartenIn('Angeschrieben')).toHaveLength(2)
+  })
+
   it('lange Liste: zunächst 50 Karten, „Weitere anzeigen“ legt nach', () => {
     zeigen(Array.from({ length: 60 }, (_, i) => karte(`k${i}`, 'angeschrieben', `Test Person ${i}`)))
     expect(kopf('Angeschrieben')).toHaveTextContent(/^Angeschrieben60 Karten$/)

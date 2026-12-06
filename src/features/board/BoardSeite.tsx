@@ -27,6 +27,7 @@ import { istFaellig } from './followup'
 import { KartenFlaeche } from './Karte'
 import { useKartenAktionen } from './kartenAktionen'
 import { LeadHinzufuegen } from './LeadHinzufuegen'
+import { gemerktePerson, merkePerson } from './ansicht'
 import { Liste } from './Liste'
 import { BOARD_LISTEN, listenTitel } from './listen'
 import { ALLE, filtereKarten, kartenName, nachFaelligkeit, nachListen, sortiereMitglieder } from './logik'
@@ -46,7 +47,8 @@ export function Component() {
   const [params, setParams] = useSearchParams()
   const { state: verlaufState } = useLocation()
   const [suche, setSuche] = useState('')
-  const [person, setPerson] = useState<string>(ALLE)
+  // Die zuletzt gewählte Zugehörigkeit gilt beim nächsten Öffnen wieder (dieses Gerät) – siehe ansicht.ts
+  const [gewaehlt, setPerson] = useState<string>(() => gemerktePerson() ?? ALLE)
   const [nurFaellig, setNurFaellig] = useState(false)
   const [dialog, setDialog] = useState(false)
   const [hervorgehoben, setHervorgehoben] = useState<string | null>(null)
@@ -63,6 +65,12 @@ export function Component() {
     () => sortiereMitglieder(alleMitglieder).filter((m): m is Member & { id: string } => !!m.id),
     [alleMitglieder],
   )
+  // Eine gemerkte Person, die es nicht mehr gibt, würde das Board leer zeigen – dann gilt „Alle“
+  const person = gewaehlt !== ALLE && members.length > 0 && !members.some((m) => m.id === gewaehlt) ? ALLE : gewaehlt
+  const waehlePerson = (p: string) => {
+    setPerson(p)
+    merkePerson(p === ALLE ? null : p)
+  }
   const passend = useMemo(() => filtereKarten(karten ?? [], { suche, person }), [karten, suche, person])
   // Die Zahl am Umschalter ist genau das, was er zeigt: fällige Karten nach Suche und Zugehörigkeit
   const faellige = useMemo(() => passend.filter((k) => istFaellig(k.board_followup_am, heute)), [passend, heute])
@@ -91,7 +99,8 @@ export function Component() {
   }, [hervorgehoben])
 
   const angelegt = (ergebnis: KarteAngelegt, name: string) => {
-    // Die Karte soll zu sehen sein: Suche leeren, Personen-Filter nur lösen, wenn er sie verstecken würde
+    // Die Karte soll zu sehen sein: Suche leeren, Personen-Filter nur lösen, wenn er sie verstecken würde (nur für jetzt –
+    // die gemerkte Ansicht bleibt)
     setSuche('')
     if (person !== ALLE && ergebnis.owner_id !== person) setPerson(ALLE)
     const karte = karten?.find((k) => k.id === ergebnis.lead_id)
@@ -136,7 +145,7 @@ export function Component() {
             ariaLabel="Zugehörigkeit"
             className="min-w-0 max-md:h-11!"
             wert={person}
-            onChange={setPerson}
+            onChange={waehlePerson}
             optionen={[
               { key: ALLE, label: 'Alle' },
               ...members.map((m) => ({ key: m.id, label: anzeigeName(m, m.id) })),
