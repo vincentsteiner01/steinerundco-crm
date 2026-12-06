@@ -1,4 +1,4 @@
--- Integrationstest KPI-Zahlen (Migrationen 29 bis 31, 36 und 37) gegen die echte Datenbank – eine Transaktion, am Ende per Exception zurückgerollt
+-- Integrationstest KPI-Zahlen (Migrationen 29 bis 31, 36 bis 38) gegen die echte Datenbank – eine Transaktion, am Ende per Exception zurückgerollt
 -- (es bleibt nichts zurück). Nur erfundene Namen und Adressen.
 -- Aufruf: bash tools/db-query.sh -f supabase/tests/kpi_test.sql
 -- Ergebnis steht in der Fehlermeldung „TESTERGEBNIS: …“ (oder „FEHLER: …“ bei einer verletzten Annahme).
@@ -134,7 +134,9 @@ begin
   if n <> 2 or s <> '1/0/0/1' then raise exception 'FEHLER 6 neuer Lauf: % Läufe, %', n, s; end if;
   out := out || '6 Aufräumen ok; ';
 
-  -- 7. Lead aus dem alten CRM mit schon eröffnetem Gespräch: zählt an seinem alten Tag, auf dem Board nicht noch einmal
+  -- 7. Lead aus dem alten CRM mit schon eröffnetem Gespräch (Migration 38): Er zählt an seinem alten Tag. Die Karte zählt an
+  --    ihrem eigenen Tag „Angeschrieben am“ noch einmal (erneut angeschrieben) – nur nicht, wenn dieser Tag auf dem alten
+  --    Tag oder davor liegt (dann ist es dasselbe Anschreiben, das die alten Zahlen schon führen).
   execute 'reset role';
   insert into crm.leads (first_name, last_name, linkedin_url, owner_id, stage)
   values ('Alma', 'Altbestand', 'https://www.linkedin.com/in/alma-altbestand-kpi-test', v_me, 'dm_follow_up') returning id into v_alt;
@@ -148,7 +150,24 @@ begin
   update crm.leads set board_liste = 'gespraech' where id = v_alt;
   select format('%s/%s/%s/%s', coalesce(sum(angeschrieben), 0) - a0, coalesce(sum(gespraech), 0) - g0, coalesce(sum(im_geschaeft), 0) - i0, coalesce(sum(verloren), 0) - v0)
     into s from crm.v_kpi_tage where member_id = v_me and tag = v_heute and period = 'tag';
-  if s <> '1/1/0/1' then raise exception 'FEHLER 7 Altbestand: %', s; end if;
+  if s <> '2/1/0/1' then raise exception 'FEHLER 7 erneut angeschrieben: %', s; end if;
+  -- Tag der Karte = Tag der alten Eröffnung: dasselbe Anschreiben, es zählt weder heute noch am alten Tag ein zweites Mal
+  update crm.leads set board_angeschrieben_am = v_frueher where id = v_alt;
+  select coalesce(sum(angeschrieben), 0) - a0 into n from crm.v_kpi_tage where member_id = v_me and tag = v_heute and period = 'tag';
+  select coalesce(sum(angeschrieben), 0) - f0 into n2 from crm.v_kpi_tage where member_id = v_me and tag = v_frueher and period = 'tag';
+  if n <> 1 or n2 <> 2 then raise exception 'FEHLER 7 selber Tag: heute %, alter Tag %', n, n2; end if;
+  -- Tag der Karte vor der alten Eröffnung: ebenfalls kein zweites Mal
+  update crm.leads set board_angeschrieben_am = v_frueher - 1 where id = v_alt;
+  select count(*) into n from crm.v_board_zaehlung where lead_id = v_alt and kennzahl = 'angeschrieben';
+  if n <> 0 then raise exception 'FEHLER 7 Tag davor: %', n; end if;
+  -- ein Tag nach der alten Eröffnung: erneut angeschrieben, zählt an diesem Tag
+  update crm.leads set board_angeschrieben_am = v_frueher + 1 where id = v_alt;
+  select count(*) into n from crm.v_board_zaehlung where lead_id = v_alt and kennzahl = 'angeschrieben' and tag = v_frueher + 1;
+  if n <> 1 then raise exception 'FEHLER 7 Tag danach: %', n; end if;
+  update crm.leads set board_angeschrieben_am = v_heute where id = v_alt;
+  select format('%s/%s/%s/%s', coalesce(sum(angeschrieben), 0) - a0, coalesce(sum(gespraech), 0) - g0, coalesce(sum(im_geschaeft), 0) - i0, coalesce(sum(verloren), 0) - v0)
+    into s from crm.v_kpi_tage where member_id = v_me and tag = v_heute and period = 'tag';
+  if s <> '2/1/0/1' then raise exception 'FEHLER 7 wieder heute: %', s; end if;
   -- war er im alten CRM schon Kunde, zählt „Im Geschäft“ auf dem Board nicht noch einmal
   execute 'reset role';
   insert into crm.activities (lead_id, member_id, channel, type, occurred_at, metadata)
@@ -157,8 +176,9 @@ begin
   update crm.leads set board_liste = 'im_geschaeft' where id = v_alt;
   select format('%s/%s/%s/%s', coalesce(sum(angeschrieben), 0) - a0, coalesce(sum(gespraech), 0) - g0, coalesce(sum(im_geschaeft), 0) - i0, coalesce(sum(verloren), 0) - v0)
     into s from crm.v_kpi_tage where member_id = v_me and tag = v_heute and period = 'tag';
-  if s <> '1/1/0/1' then raise exception 'FEHLER 7 alter Kunde: %', s; end if;
-  -- steht die alte Eröffnung nur in den importierten Sheet-Zahlen (kpi_relevant = false), zählt das Board sie auch nicht noch einmal
+  if s <> '2/1/0/1' then raise exception 'FEHLER 7 alter Kunde: %', s; end if;
+  -- steht die alte Eröffnung nur in den importierten Sheet-Zahlen (kpi_relevant = false), gilt dasselbe: später erneut
+  -- angeschrieben zählt, am Tag der alten Eröffnung nicht
   execute 'reset role';
   insert into crm.leads (first_name, last_name, linkedin_url, owner_id, stage)
   values ('Selma', 'Sheetzahl', 'https://www.linkedin.com/in/selma-sheetzahl-kpi-test', v_me, 'dm_follow_up') returning id into v_alt2;
@@ -168,7 +188,11 @@ begin
   r := crm.board_karte_anlegen('Selma', 'Sheetzahl', 'linkedin.com/in/selma-sheetzahl-kpi-test');
   select format('%s/%s/%s/%s', coalesce(sum(angeschrieben), 0) - a0, coalesce(sum(gespraech), 0) - g0, coalesce(sum(im_geschaeft), 0) - i0, coalesce(sum(verloren), 0) - v0)
     into s from crm.v_kpi_tage where member_id = v_me and tag = v_heute and period = 'tag';
-  if r ->> 'status' <> 'uebernommen' or s <> '1/1/0/1' then raise exception 'FEHLER 7 Sheet-Lead: %, %', r, s; end if;
+  if r ->> 'status' <> 'uebernommen' or s <> '3/1/0/1' then raise exception 'FEHLER 7 Sheet-Lead: %, %', r, s; end if;
+  update crm.leads set board_angeschrieben_am = crm.berlin_date(now() - interval '60 days') where id = v_alt2;
+  select count(*) into n from crm.v_board_zaehlung where lead_id = v_alt2 and kennzahl = 'angeschrieben';
+  if n <> 0 then raise exception 'FEHLER 7 Sheet-Lead am alten Tag: %', n; end if;
+  update crm.leads set board_angeschrieben_am = v_heute where id = v_alt2;
   out := out || '7 Altbestand ok; ';
 
   -- 8. Tageszähler: die Zahl des Tages, erneutes Eintragen ersetzt sie
